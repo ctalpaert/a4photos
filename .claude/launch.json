@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "a4photos-dev",
+      "runtimeExecutable": "yarn",
+      "runtimeArgs": ["--cwd", "front", "quasar", "dev"],
+      "port": 9000
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "quasar-capacitor-app",
+  "version": "1.0.0",
+  "description": "Quasar Capacitor Folder",
+  "private": true,
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/app": "^8.0.0",
+    "@capacitor/app-launcher": "8.0.1",
+    "@capacitor/browser": "8.0.5",
+    "@capacitor/cli": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capawesome/capacitor-file-picker": "8.1.1"
+  }
+}
