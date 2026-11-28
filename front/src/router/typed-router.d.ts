@@ -37,10 +37,18 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       Record<never, never>,
       | '//(index)'
+      | '//prototype'
     >,
     '//(index)': RouteRecordInfo<
       '//(index)',
       '/',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '//prototype': RouteRecordInfo<
+      '//prototype',
+      '/prototype',
       Record<never, never>,
       Record<never, never>,
       | never
@@ -69,6 +77,7 @@ declare module 'vue-router/auto-routes' {
       routes:
         | '/'
         | '//(index)'
+        | '//prototype'
       views:
         | 'default'
       pathParamNames:
@@ -77,6 +86,14 @@ declare module 'vue-router/auto-routes' {
     'src/pages/index/(index).vue': {
       routes:
         | '//(index)'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/index/prototype.vue': {
+      routes:
+        | '//prototype'
       views:
         | never
       pathParamNames:

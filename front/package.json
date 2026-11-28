@@ -20,14 +20,20 @@
     "dev": "quasar dev",
     "build": "quasar build",
     "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
     "postinstall": "yarn --cwd src-capacitor install --frozen-lockfile && quasar prepare --silent"
   },
   "dependencies": {
+    "@fontsource/caveat": "5.3.0",
+    "@fontsource/noto-serif": "5.3.0",
+    "@fontsource/roboto": "5.3.0",
     "@quasar/extras": "^2.1.0",
+    "konva": "10.11.0",
     "pinia": "^4.1.0",
     "quasar": "^2.36.0",
     "vue": "^3.5.22",
     "vue-i18n": "^11.3.0",
+    "vue-konva": "4.0.1",
     "vue-router": "^5.0.6"
   },
   "devDependencies": {
@@ -40,6 +46,7 @@
     "oxlint-tsgolint": "^7.0.2001",
     "postcss": "^8.5.8",
     "typescript": "^6.0.0",
+    "vitest": "5.1.2",
     "vue-tsc": "^3.3.3"
   },
   "engines": {

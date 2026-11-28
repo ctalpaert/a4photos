@@ -9,7 +9,13 @@
         <item name="colorAccent">@color/colorAccent</item>
     </style>
 
-    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <!--
+        Light, not DayNight: the app has no dark theme. Capacitor paints the window, which shows
+        behind the system bars whenever the WebView does not reach under them, with the
+        windowBackground of this theme; in a night theme it would be dark under the dark
+        system bar icons the app asks for (SystemBars style in capacitor.config.ts).
+    -->
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>

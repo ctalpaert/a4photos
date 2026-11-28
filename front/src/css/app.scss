@@ -2,3 +2,8 @@
 body {
   background: #fff;
 }
+
+// Toggle buttons of the editor bars (grid, crop, bold...) while switched on.
+.editor-btn--active {
+  background: rgba($primary, 0.12);
+}

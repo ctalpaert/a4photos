@@ -104,6 +104,23 @@ Fait :
   ou ouverture externe), attente, téléchargement, affichage, photo de l'appareil, journal copiable.
 - Vérifié : lint, typage, build web, build des assets Android, page chargée dans un navigateur.
 
+Résultats sur téléphone (Pixel 10, Android 17) :
+- JDK 21 et Android Studio installés ; le build debug compile, plugin Java compris.
+- L'APK ne contient aucune bibliothèque native (compatible x86 sans configuration).
+- Le sélecteur de photos système affiche aussi les photos Google Photos du cloud,
+  sans connexion ni OAuth, et livre les photos HEIC en JPEG.
+- **Décision en attente** : si le sélecteur système se comporte de même sur le Chromebook,
+  il peut devenir la source principale et le Picker API passer au second plan.
+  À trancher après le test Chromebook.
+- Résolution reçue : 4032 × 3024 px (pleine définition 12 Mpx, JPEG de 1,1 Mo),
+  décodée en moins de 100 ms. Suffisant pour une pleine page A4 à 300 dpi.
+- **HEIC non décodé** : un fichier `.heic` d'iPhone est livré tel quel (`image/heic`, 1,8 Mo)
+  et la WebView ne sait pas le décoder. Les photos HEIC vues plus tôt arrivaient déjà en JPEG.
+  **Corrigé et validé sur le Pixel 10** : le plugin natif `ImageConvert` convertit à l'import
+  en JPEG avec le décodeur d'Android (HEIF pris en charge depuis Android 9), orientation appliquée.
+  Résultat sur un HEIC d'iPhone : 3024 × 4032 px, 2,3 Mo, converti et décodé en 0,1 s environ.
+- Le plugin natif `GoogleAuthorize` se charge et répond au démarrage (aucune erreur au journal).
+
 Reste, côté humain :
 - Installer JDK 21 et Android Studio (le code Java n'a jamais été compilé).
 - Console Google Cloud : activer « Google Photos Picker API », écran de consentement en mode test,
@@ -120,6 +137,33 @@ Reste, côté humain :
 - Blocs de texte avec leur barre contextuelle.
 - Calques d'aide séparés (marges, grille) exclus de tout rendu d'export.
 - Développé avec des images locales de test, sans dépendre de Google.
+
+**État au 28 novembre 2026**
+
+Fait :
+- Modèle de données, historique annuler/rétablir (un geste = une étape), stores Pinia.
+- Canevas Konva : page A4 portrait/paysage ajustée à l'écran, photos et textes déplaçables,
+  redimensionnables, pivotables (poignée aimantée + bouton 90°), recadrage non destructif,
+  édition de texte sur place, premier plan, suppression, raccourcis clavier.
+- Marges de 5 mm et grille de 5 mm aimantée, sur des calques exclus du rendu d'export
+  (`renderPage` ne rend que la page et son contenu).
+- Barre d'outils et barre de mise en forme du texte (flottante sur grand écran, ancrée en bas
+  sur téléphone), en anglais et français. Bouton « Photo de test » en développement seulement.
+- Le prototype de la phase 1 est déplacé sur la route `/prototype`.
+- Vérifié : 295 tests unitaires, lint, typage, builds web et APK debug ; essais à la souris
+  dans un navigateur (bureau et largeur téléphone) ; revue croisée, 23 défauts corrigés et revérifiés.
+
+Reste à vérifier sur un appareil tactile (rien n'a été testé au doigt) :
+- sélection, déplacement, poignées de redimensionnement et de rotation, double-appui pour
+  recadrer ou modifier un texte ;
+- saisie de texte avec le clavier virtuel ouvert : la page et la barre de mise en forme restent visibles ;
+- petites photos : elles se déplacent par leur centre sans attraper une poignée ;
+- barres système en thème sombre et bas de page au-dessus de la barre de navigation.
+
+Écarts assumés par rapport au plan initial :
+- La grille aimante toujours quand elle est active (pas de zone libre entre deux lignes).
+- La route `/prototype` reste embarquée jusqu'au test Chromebook.
+- Le zoom par pincement est prévu en phase 3.
 
 ### 3. Mise en page de l'application
 - Barre d'outils, panneau gauche, bascule en plein écran sous le seuil de largeur.
