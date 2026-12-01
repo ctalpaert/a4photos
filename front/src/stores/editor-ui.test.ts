@@ -1,8 +1,9 @@
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useDocumentStore } from "./document";
 import { useEditorUiStore } from "./editor-ui";
+import type { CanvasBridge } from "./editor-ui";
 
 let documentStore: ReturnType<typeof useDocumentStore>;
 let ui: ReturnType<typeof useEditorUiStore>;
@@ -16,6 +17,10 @@ beforeEach(() => {
   photoId = documentStore.addPhoto("asset-1", 1600, 1200);
   textId = documentStore.addText("Text");
   documentStore.select(null);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("grid", () => {
@@ -158,5 +163,194 @@ describe("crop and text editing together", () => {
     expect(ui.cropItemId).toBeNull();
     expect(ui.editingTextId).toBe(textId);
     expect(documentStore.selectedId).toBe(textId);
+  });
+});
+
+describe("photo panel", () => {
+  it("is neither docked nor open as a dialog by default", () => {
+    expect(ui.photoPanelDocked).toBe(false);
+    expect(ui.photoDialogOpen).toBe(false);
+  });
+
+  it("opens and closes the dialog", () => {
+    ui.openPhotoDialog();
+    expect(ui.photoDialogOpen).toBe(true);
+    ui.openPhotoDialog();
+    expect(ui.photoDialogOpen).toBe(true);
+    ui.closePhotoDialog();
+    expect(ui.photoDialogOpen).toBe(false);
+  });
+
+  it("closes the dialog when the panel becomes docked, for good", () => {
+    ui.openPhotoDialog();
+    ui.setPhotoPanelDocked(true);
+    expect(ui.photoPanelDocked).toBe(true);
+    expect(ui.photoDialogOpen).toBe(false);
+
+    ui.setPhotoPanelDocked(false);
+    expect(ui.photoPanelDocked).toBe(false);
+    expect(ui.photoDialogOpen).toBe(false);
+  });
+
+  it("keeps the dialog open while the panel stays undocked", () => {
+    ui.openPhotoDialog();
+    ui.setPhotoPanelDocked(false);
+    expect(ui.photoDialogOpen).toBe(true);
+  });
+
+  it("does not open the dialog while the panel is docked", () => {
+    ui.setPhotoPanelDocked(true);
+    ui.openPhotoDialog();
+    expect(ui.photoDialogOpen).toBe(false);
+  });
+
+  it("leaves the selection, a crop and a text edit as they are", () => {
+    const changePanel = () => {
+      ui.openPhotoDialog();
+      ui.closePhotoDialog();
+      ui.openPhotoDialog();
+      ui.setPhotoPanelDocked(true);
+      ui.setPhotoPanelDocked(false);
+    };
+
+    ui.startCrop(photoId);
+    changePanel();
+    expect(ui.cropItemId).toBe(photoId);
+    expect(documentStore.selectedId).toBe(photoId);
+
+    ui.startTextEdit(textId);
+    changePanel();
+    expect(ui.editingTextId).toBe(textId);
+    expect(documentStore.selectedId).toBe(textId);
+    expect(documentStore.canRedo).toBe(false);
+  });
+});
+
+describe("canvas bridge", () => {
+  const POINTER = { x: 400, y: 300 };
+
+  function bridge(overCanvas: boolean) {
+    return {
+      clientToPage: vi.fn<CanvasBridge["clientToPage"]>(client => ({
+        x: client.x / 4,
+        y: client.y / 4
+      })),
+      containsClient: vi.fn<CanvasBridge["containsClient"]>(() => overCanvas)
+    };
+  }
+
+  it("has no page point without a canvas", () => {
+    expect(ui.pageFromClient(POINTER)).toBeNull();
+  });
+
+  it("gives the page point of the canvas for a point over it", () => {
+    const canvas = bridge(true);
+    ui.setCanvasBridge(canvas);
+
+    expect(ui.pageFromClient(POINTER)).toEqual({ x: 100, y: 75 });
+    expect(canvas.containsClient).toHaveBeenCalledWith(POINTER);
+    expect(canvas.clientToPage).toHaveBeenCalledWith(POINTER);
+  });
+
+  it("has no page point for a point that is not over the canvas", () => {
+    const canvas = bridge(false);
+    ui.setCanvasBridge(canvas);
+
+    expect(ui.pageFromClient(POINTER)).toBeNull();
+    expect(canvas.clientToPage).not.toHaveBeenCalled();
+  });
+
+  it("has no page point while the canvas cannot place the point", () => {
+    const canvas = bridge(true);
+    canvas.clientToPage.mockReturnValue(null);
+    ui.setCanvasBridge(canvas);
+
+    expect(ui.pageFromClient(POINTER)).toBeNull();
+  });
+
+  it("forgets the canvas when the bridge is cleared", () => {
+    const canvas = bridge(true);
+    ui.setCanvasBridge(canvas);
+    ui.setCanvasBridge(null);
+
+    expect(ui.pageFromClient(POINTER)).toBeNull();
+    expect(canvas.containsClient).not.toHaveBeenCalled();
+  });
+
+  it("uses the last canvas registered", () => {
+    const first = bridge(true);
+    ui.setCanvasBridge(first);
+    ui.setCanvasBridge({
+      clientToPage: () => ({ x: 1, y: 2 }),
+      containsClient: () => true
+    });
+
+    expect(ui.pageFromClient(POINTER)).toEqual({ x: 1, y: 2 });
+    expect(first.containsClient).not.toHaveBeenCalled();
+  });
+});
+
+describe("settleEdits", () => {
+  class FakeElement {
+    blurred = false;
+
+    constructor(private readonly tag: string) {}
+
+    matches(selector: string): boolean {
+      return selector.split(", ").includes(this.tag);
+    }
+
+    blur(): void {
+      this.blurred = true;
+    }
+  }
+
+  function focus(tag: string): FakeElement {
+    const element = new FakeElement(tag);
+    vi.stubGlobal("HTMLElement", FakeElement);
+    vi.stubGlobal("document", { activeElement: element });
+    return element;
+  }
+
+  it("stops a crop and keeps the selection, without a DOM", () => {
+    expect(typeof document).toBe("undefined");
+    ui.startCrop(photoId);
+    ui.settleEdits();
+
+    expect(ui.cropItemId).toBeNull();
+    expect(documentStore.selectedId).toBe(photoId);
+  });
+
+  it("does nothing when nothing is being edited", () => {
+    documentStore.select(textId);
+    expect(() => ui.settleEdits()).not.toThrow();
+    expect(documentStore.selectedId).toBe(textId);
+  });
+
+  it.each(["input", "textarea"])(
+    "leaves a focused %s, which applies what it holds",
+    tag => {
+      const field = focus(tag);
+      ui.settleEdits();
+      expect(field.blurred).toBe(true);
+    }
+  );
+
+  it("keeps the focus of a button pressed with the keyboard", () => {
+    const button = focus("button");
+    ui.startCrop(photoId);
+    ui.settleEdits();
+
+    expect(button.blurred).toBe(false);
+    expect(ui.cropItemId).toBeNull();
+  });
+
+  it("copes with a page where nothing has the focus", () => {
+    vi.stubGlobal("HTMLElement", FakeElement);
+    vi.stubGlobal("document", { activeElement: null });
+    ui.startCrop(photoId);
+    ui.settleEdits();
+
+    expect(ui.cropItemId).toBeNull();
   });
 });

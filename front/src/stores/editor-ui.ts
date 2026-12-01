@@ -1,9 +1,25 @@
 import { defineStore } from "pinia";
-import { ref, watch } from "vue";
+import { markRaw, ref, shallowRef, watch } from "vue";
 
-import type { Item } from "@/editor/types";
+import type { Item, Point } from "@/editor/types";
 
 import { useDocumentStore } from "./document";
+
+/**
+ * What the canvas tells the rest of the app about where it is on the screen.
+ * The photo panel lives in the layout and the canvas in the routed page: the
+ * panel reaches it through the store, to drop a photo at a pointer position.
+ * Points are in the coordinates of the browser viewport (clientX, clientY).
+ */
+export interface CanvasBridge {
+  /**
+   * The point in page millimetres; it may lie outside the page. Null while
+   * the canvas is not laid out.
+   */
+  clientToPage(client: Point): Point | null;
+  /** Whether the point is over the canvas element. */
+  containsClient(client: Point): boolean;
+}
 
 export const useEditorUiStore = defineStore("editor-ui", () => {
   const documentStore = useDocumentStore();
@@ -11,6 +27,16 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
   const gridEnabled = ref(false);
   const cropItemId = ref<string | null>(null);
   const editingTextId = ref<string | null>(null);
+
+  /**
+   * The photo panel is docked beside the page. It follows the width of the
+   * window and is written by the editor layout only (pages/index.vue).
+   */
+  const photoPanelDocked = ref(false);
+  /** The photo panel is shown as a full-screen dialog; never while docked. */
+  const photoDialogOpen = ref(false);
+
+  const canvasBridge = shallowRef<CanvasBridge | null>(null);
 
   function hasType(id: string, type: Item["type"]): boolean {
     return documentStore.currentPage.items.some(
@@ -44,6 +70,61 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
     editingTextId.value = null;
   }
 
+  /**
+   * A dialog left open when the window became wide enough for the docked
+   * panel must not come back when the window is narrowed again.
+   */
+  function setPhotoPanelDocked(docked: boolean): void {
+    photoPanelDocked.value = docked;
+    if (docked) photoDialogOpen.value = false;
+  }
+
+  function openPhotoDialog(): void {
+    if (!photoPanelDocked.value) photoDialogOpen.value = true;
+  }
+
+  function closePhotoDialog(): void {
+    photoDialogOpen.value = false;
+  }
+
+  /** Called by the canvas when it is mounted, and with null when it leaves. */
+  function setCanvasBridge(bridge: CanvasBridge | null): void {
+    canvasBridge.value = bridge ? markRaw(bridge) : null;
+  }
+
+  /**
+   * The page point, in millimetres, under a point of the browser viewport;
+   * null when there is no canvas or when the point is not over it.
+   */
+  function pageFromClient(client: Point): Point | null {
+    const bridge = canvasBridge.value;
+    if (!bridge?.containsClient(client)) return null;
+    return bridge.clientToPage(client);
+  }
+
+  /**
+   * Ends whatever is being edited, before an action that selects something
+   * else or changes the page. Ended first, the edit is an undo step of its
+   * own instead of being part of that action, or lost: the canvas applies a
+   * crop to the item it finds on the page shown, and a photo arrives when
+   * its file has been read and decoded, which can be seconds after it was
+   * asked for, while a text or a font size is being typed. Leaving the field
+   * applies what it holds.
+   *
+   * Only a field is left: a button pressed with the keyboard, or the control
+   * reached with Tab while a photo was on its way, keeps the focus.
+   */
+  function settleEdits(): void {
+    // Stores also run where there is no DOM (unit tests).
+    if (typeof document !== "undefined") {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.matches("input, textarea")) {
+        active.blur();
+      }
+    }
+    stopCrop();
+  }
+
   // Both modes act on the selected item of the page shown. The watchers are
   // synchronous so that no caller can observe a mode whose item is gone.
   watch(
@@ -71,6 +152,14 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
     stopCrop,
     editingTextId,
     startTextEdit,
-    stopTextEdit
+    stopTextEdit,
+    photoPanelDocked,
+    photoDialogOpen,
+    setPhotoPanelDocked,
+    openPhotoDialog,
+    closePhotoDialog,
+    setCanvasBridge,
+    pageFromClient,
+    settleEdits
   };
 });

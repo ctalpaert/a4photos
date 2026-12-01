@@ -38,3 +38,38 @@ export const DEFAULT_FONT_FAMILY: FontFamily = "Roboto";
 export const DEFAULT_FONT_SIZE_PT = 24;
 export const DEFAULT_TEXT_COLOR = "#222222";
 export const DEFAULT_TEXT_ALIGN: TextAlign = "left";
+
+/**
+ * Tray thumbnail: its short side covers a square tile of about 100 CSS pixels
+ * on a screen of density 3; the long side is capped for panoramas.
+ */
+export const THUMBNAIL_SHORT_SIDE_PX = 320;
+export const THUMBNAIL_MAX_LONG_SIDE_PX = 960;
+export const THUMBNAIL_JPEG_QUALITY = 0.8;
+
+/**
+ * Long side of the bitmap a photo is drawn from on the screen. A decoded
+ * 12 megapixel original takes 48 MB, this about 13 MB.
+ */
+export const DISPLAY_MAX_LONG_SIDE_PX = 2048;
+/**
+ * Decoded bitmaps kept although the page shown does not use them, so that
+ * undoing a deletion or coming back to a page shows its photos at once.
+ */
+export const DISPLAY_SPARE_BYTES = 64 * 2 ** 20;
+/**
+ * How long after each failure in a row the bitmap of a photo on the page
+ * shown is asked for again. A decode mostly fails for want of memory, which
+ * passes; past the last delay it waits for the page to change.
+ */
+export const DISPLAY_RETRY_DELAYS_MS: readonly number[] = [1000, 3000, 10000];
+
+export const MAX_TRAY_PHOTOS = 100;
+
+/**
+ * How far a pointer moves from where it pressed a tray photo before that is
+ * a drag and no longer a tap, by kind of pointer (a pen counts as a mouse).
+ */
+export const PHOTO_DRAG_THRESHOLD_PX = { mouse: 6, touch: 12 };
+/** Whether a finger can drag a photo out of the tray; a tap always places it. */
+export const TRAY_TOUCH_DRAG = true;

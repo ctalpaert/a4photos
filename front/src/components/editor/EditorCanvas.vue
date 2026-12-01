@@ -1,6 +1,7 @@
 <!--
   The A4 page editor surface. It fills its parent element and talks to the
-  rest of the app only through the document, asset and editor-ui stores.
+  rest of the app only through the document, asset, editor-ui and view
+  stores.
 
   Everything inside the three root groups is in page millimetres: the groups
   carry the viewport transform. The layers are, bottom to top: page and grid,
@@ -21,7 +22,7 @@
       @click="onClick"
       @tap="onClick"
       @dblclick="onDoubleClick"
-      @dbltap="onDoubleClick"
+      @dbltap="onDoubleTap"
       @dragmove="onDragMove"
       @dragend="onDragEnd"
     >
@@ -57,7 +58,7 @@
             v-if="cropItem && cropImageFrame && cropRect"
             v-model:rect="cropRect"
             :item="cropItem"
-            :image="images.get(cropItem.assetId)"
+            :image="drawableImage(cropItem.assetId)"
             :image-frame="cropImageFrame"
             :scale="viewport.scale"
             :handle-size="HANDLE_SIZE_PX[pointer]"
@@ -95,7 +96,6 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
-  shallowReactive,
   shallowRef,
   useTemplateRef,
   watch,
@@ -125,6 +125,7 @@ import {
   ITEM_NODE_NAME,
   MARGIN_GUIDE_COLOR,
   MAX_FONT_SIZE_PT,
+  MAX_SCALE_PX_PER_MM,
   MIN_FONT_SIZE_PT,
   MIN_ITEM_SIDE_MM,
   NUDGE_LARGE_MM,
@@ -132,13 +133,16 @@ import {
   PAGE_BORDER_COLOR,
   PAGE_COLOR,
   PHOTO_PLACEHOLDER_COLOR,
+  REVEAL_MARGIN_PX,
   ROTATE_HANDLE_OFFSET_PX,
   ROTATION_SNAP_TOLERANCE_DEG,
   ROTATION_SNAPS,
-  WORK_AREA_COLOR
+  WORK_AREA_COLOR,
+  ZOOM_STEP
 } from "@/editor/canvas/constants";
 import { cropPatch, itemCropRect, sameRect } from "@/editor/canvas/crop-rect";
 import { drawGridDots } from "@/editor/canvas/grid";
+import { stopItemGestures } from "@/editor/canvas/item-gesture";
 import {
   bakePhotoTransform,
   bakeTextTransform
@@ -161,15 +165,28 @@ import {
   textLayoutConfig
 } from "@/editor/canvas/text-layout";
 import {
-  fitViewport,
+  clientToStage,
   pageRectToStage,
   pageToStage,
-  stageRectToPage
+  resolveViewport,
+  revealRect,
+  stageRectToPage,
+  stageToPage
 } from "@/editor/canvas/viewport";
-import type { PageAlign } from "@/editor/canvas/viewport";
+import type {
+  EdgeInsets,
+  PageAlign,
+  ViewFrame
+} from "@/editor/canvas/viewport";
 import { GRID_STEP_MM, MARGIN_MM } from "@/editor/constants";
 import { ensureFontsLoaded } from "@/editor/fonts";
-import { clampCentreToPage, fullImageFrame, pageSize } from "@/editor/geometry";
+import {
+  clampCentreToPage,
+  fullImageFrame,
+  itemBounds,
+  pageSize
+} from "@/editor/geometry";
+import { scaleCrop } from "@/editor/image-renditions";
 import type {
   Item,
   ItemPatch,
@@ -182,9 +199,13 @@ import type {
 import { useAssetStore } from "@/stores/assets";
 import { useDocumentStore } from "@/stores/document";
 import { useEditorUiStore } from "@/stores/editor-ui";
+import type { CanvasBridge } from "@/stores/editor-ui";
+import { useViewStore } from "@/stores/view";
 
 import CropOverlay from "./canvas/CropOverlay.vue";
 import TextEditor from "./canvas/TextEditor.vue";
+import { useCanvasImages } from "./canvas/use-canvas-images";
+import { useViewGestures } from "./canvas/use-view-gestures";
 
 type PointerEventObject = Konva.KonvaEventObject<MouseEvent | TouchEvent>;
 
@@ -201,7 +222,7 @@ const ARROW_KEYS: Record<string, Point> = {
 
 /** Elements that take the editing keys for themselves when focused. */
 const KEY_OWNERS =
-  'input, textarea, select, [contenteditable], [role="menu"], [role="listbox"], [role="dialog"]';
+  'input, textarea, select, [contenteditable], [role="menu"], [role="listbox"], [role="dialog"], [data-editor-keys="own"]';
 
 const props = defineProps<{
   /**
@@ -209,11 +230,24 @@ const props = defineProps<{
    * not move when a bar takes space at the bottom of the canvas.
    */
   pageAlign?: PageAlign;
+  /**
+   * Heights, in pixels, that controls floating over the canvas cover along
+   * its top and its bottom edge while the view is zoomed. A text being typed
+   * is kept clear of them.
+   */
+  coveredEdges?: { top: number; bottom: number };
+  /**
+   * Height, in pixels, of what floats over the bottom of the canvas for
+   * good: the end of a zoomed page can be panned up by as much, out from
+   * under it.
+   */
+  bottomReserve?: number;
 }>();
 
 const doc = useDocumentStore();
 const assets = useAssetStore();
 const ui = useEditorUiStore();
+const view = useViewStore();
 
 const containerRef = useTemplateRef<HTMLDivElement>("container");
 const contentRef = useTemplateRef<VueKonvaRef<Konva.Group>>("content");
@@ -235,19 +269,28 @@ const pageDimensions = computed(() => pageSize(page.value.orientation));
 
 const stageSize = ref<Size>({ width: 0, height: 0 });
 
+/** What a view is worked out against: this canvas and the page it shows. */
+const frame = computed<ViewFrame>(() => ({
+  container: stageSize.value,
+  page: pageDimensions.value,
+  padding: FIT_PADDING_PX,
+  align: props.pageAlign ?? "centre",
+  maxScale: MAX_SCALE_PX_PER_MM,
+  reserveBottom: props.bottomReserve ?? 0
+}));
+
 /**
- * The one place that decides how the page maps to the screen. It always fits
- * the page today; a zoom and pan state can replace it without touching the
- * rest of the canvas.
+ * The one place that decides how the page maps to the screen: the whole
+ * page, or the zoomed view the view store keeps, as far as this canvas can
+ * show it. Everything drawn and every pointer position goes through it.
  */
-const viewport = computed(() =>
-  fitViewport(
-    stageSize.value,
-    pageDimensions.value,
-    FIT_PADDING_PX,
-    props.pageAlign
-  )
-);
+const viewport = computed(() => resolveViewport(view.pageZoom, frame.value));
+
+// The store bounds the views it is asked for, and zooms for the buttons and
+// the keys: it needs the frame. Synchronously, as it drops the zoom of a
+// page synchronously when another is shown, and must not then work a view
+// of the new page out against the frame of the old one.
+watch(frame, view.setFrame, { flush: "sync", immediate: true });
 
 function measureContainer(): void {
   const element = containerRef.value;
@@ -259,6 +302,34 @@ function measureContainer(): void {
 }
 
 const resizeObserver = new ResizeObserver(measureContainer);
+
+/**
+ * Lets the photo panel, which is outside this component, find the page
+ * point under a pointer.
+ */
+const canvasBridge: CanvasBridge = {
+  clientToPage(client) {
+    const element = containerRef.value;
+    const { width, height } = stageSize.value;
+    if (!element || width === 0 || height === 0) return null;
+    // The stage covers the container exactly.
+    const { left, top } = element.getBoundingClientRect();
+    return stageToPage(
+      clientToStage(client, { x: left, y: top }),
+      viewport.value
+    );
+  },
+  containsClient(client) {
+    const rect = containerRef.value?.getBoundingClientRect();
+    return (
+      rect !== undefined &&
+      client.x >= rect.left &&
+      client.x < rect.right &&
+      client.y >= rect.top &&
+      client.y < rect.bottom
+    );
+  }
+};
 
 // --- Fonts and images -----------------------------------------------------
 
@@ -280,33 +351,14 @@ function onFontsChanged(): void {
   if (fontGeneration.value > 0) fontGeneration.value += 1;
 }
 
-const images = shallowReactive(new Map<string, HTMLImageElement>());
-const requestedImages = new Set<string>();
+const { images, ensure: ensureImages } = useCanvasImages(page);
 
-async function loadImage(assetId: string): Promise<void> {
-  images.set(assetId, await assets.image(assetId));
+/** The bitmap an asset is drawn from, when there is one that can be drawn. */
+function drawableImage(assetId: string): ImageBitmap | undefined {
+  const bitmap = images.get(assetId);
+  // A closed bitmap has no size, and drawing it throws inside the Konva draw.
+  return bitmap && bitmap.width > 0 ? bitmap : undefined;
 }
-
-watchEffect(() => {
-  for (const item of page.value.items) {
-    if (item.type !== "photo" || requestedImages.has(item.assetId)) continue;
-    const { assetId } = item;
-    requestedImages.add(assetId);
-    // A failed request is forgotten, so that it is made again when the asset
-    // shows up (an item can be restored before its asset is registered).
-    loadImage(assetId).catch(() => requestedImages.delete(assetId));
-  }
-});
-
-// A decoded image is tens of megabytes: it is let go as soon as its asset
-// leaves the store, instead of living as long as the canvas.
-watchEffect(() => {
-  for (const assetId of images.keys()) {
-    if (assets.get(assetId)) continue;
-    images.delete(assetId);
-    requestedImages.delete(assetId);
-  }
-});
 
 // The height of a text block is an outcome of its layout: it is measured and
 // written back as a derived value, which is never an undo step of its own.
@@ -418,13 +470,17 @@ function frameConfig(item: Item, unitsPerMm = 1): Konva.NodeConfig {
 }
 
 function photoConfig(item: PhotoItem): Konva.ImageConfig {
-  const image = images.get(item.assetId);
+  const image = drawableImage(item.assetId);
+  const asset = assets.get(item.assetId);
   return {
     ...frameConfig(item),
     width: item.width,
     height: item.height,
     image,
-    crop: { ...item.crop },
+    // The crop of an item is in pixels of the source image, which the bitmap
+    // drawn is a reduction of.
+    crop:
+      image && asset ? scaleCrop(item.crop, asset, image) : { ...item.crop },
     ...(image ? {} : { fill: PHOTO_PLACEHOLDER_COLOR })
   };
 }
@@ -667,6 +723,9 @@ function onTransform(event: Konva.KonvaEventObject<Event>): void {
 function onTransformEnd(): void {
   const gesture = transformGesture.value;
   transformGesture.value = null;
+  // What a cancelled transform did is about to be dropped as a whole:
+  // tidying it would be a change of its own, and a step.
+  if (cancelling) return;
   // A handle pressed and released where it was changed nothing: tidying then
   // would turn values that were never rounded (a typed font size) into an
   // undo step that nobody asked for.
@@ -718,8 +777,9 @@ function onDragEnd(event: Konva.KonvaEventObject<DragEvent>): void {
   // While a handle is held, the only drags that end are the ones stopped on
   // purpose (onPointerDown, onTransformStart), and Konva reports the end of
   // a drag even for a node that was pressed and never moved. A step recorded
-  // now would cut the transform in progress in two.
-  if (isTransforming()) return;
+  // now would cut the transform in progress in two. A cancelled drag is not
+  // a step either: what it did is dropped right after.
+  if (cancelling || isTransforming()) return;
   if (itemIdOf(event.target)) doc.commit();
 }
 
@@ -745,12 +805,17 @@ function cropSignature(item: PhotoItem): string {
   return [item.id, item.width, item.height, ...Object.values(item.crop)].join();
 }
 
+interface CropDraft {
+  signature: string;
+  rect: Rect;
+}
+
 /**
  * The rectangle drawn so far, in the local frame of the item, with the
  * signature of that frame. Should the item change under it (undo from the
  * toolbar), the rectangle no longer means anything and is ignored.
  */
-const cropDraft = ref<{ signature: string; rect: Rect } | null>(null);
+const cropDraft = ref<CropDraft | null>(null);
 
 function draftRect(item: PhotoItem): Rect | null {
   const draft = cropDraft.value;
@@ -817,6 +882,100 @@ function commitTextEdit(text: string): void {
   }
 }
 
+/**
+ * Room kept around a text being typed in a zoomed view: a margin, and along
+ * the top and the bottom what floats over the canvas there, which would
+ * cover the text brought next to the edge.
+ */
+const revealMargins = computed<EdgeInsets>(() => ({
+  top: REVEAL_MARGIN_PX + (props.coveredEdges?.top ?? 0),
+  right: REVEAL_MARGIN_PX,
+  bottom: REVEAL_MARGIN_PX + (props.coveredEdges?.bottom ?? 0),
+  left: REVEAL_MARGIN_PX
+}));
+
+// A text typed in a zoomed view must stay in sight when the canvas changes
+// size under it: the keyboard takes the lower half of the canvas as it opens.
+// The view moves by what shows the block again. The whole page needs
+// nothing: it is fitted to the canvas, whatever its size. The margins are
+// watched too: the format bar is measured, and may change edge, only after
+// the editing has started.
+watch(
+  [editingItem, stageSize, revealMargins],
+  () => {
+    const item = editingItem.value;
+    if (!item || !view.zoomedIn) return;
+    const shown = viewport.value;
+    const revealed = revealRect(
+      shown,
+      pageRectToStage(itemBounds(item), shown),
+      stageSize.value,
+      revealMargins.value
+    );
+    if (revealed !== shown) view.setViewport(revealed);
+  },
+  { flush: "post" }
+);
+
+// --- View gestures --------------------------------------------------------
+
+/**
+ * What the first finger of a gesture found when it came down, noted before
+ * the canvas selects with it: a second finger that makes a pinch of the
+ * gesture puts it back.
+ */
+let pressed: { selectedId: string | null; cropDraft: CropDraft | null } | null =
+  null;
+
+/**
+ * True while the gestures on items are being stopped to be dropped: Konva
+ * reports their end at once, and nothing must be made of it.
+ */
+let cancelling = false;
+
+function notePress(): void {
+  // The moves made with the arrow keys so far are a step of their own: a
+  // gesture that is dropped must not take them with it.
+  endNudge();
+  pressed = { selectedId: doc.selectedId, cropDraft: cropDraft.value };
+}
+
+/**
+ * Two fingers mean the page. What the first one started on the canvas
+ * before the second came down (a selection, a drag, a resize, a crop
+ * rectangle) is put back as if it had not been there, without an undo step.
+ */
+function cancelItemGesture(): void {
+  const stage = contentRef.value?.getNode().getStage();
+  if (!stage) return;
+  cancelling = true;
+  try {
+    stopItemGestures(stage, transformerRef.value?.getNode());
+  } finally {
+    cancelling = false;
+  }
+  // The nodes follow the document back: every step of a drag or of a
+  // transform leaves its node where it writes the item, and only attributes
+  // that change in the document are given to a node again.
+  doc.discardTransient();
+  if (!pressed) return;
+  cropDraft.value = pressed.cropDraft;
+  doc.select(pressed.selectedId);
+}
+
+const gestures = useViewGestures({
+  container: containerRef,
+  viewport,
+  frame,
+  setViewport: view.setViewport,
+  // A readied drag as well: a finger that has not moved yet already holds
+  // the item or the handle it came down on.
+  isGrabbed: () => Konva.isDragReady() || isTransforming(),
+  isBusy: () => Konva.isDragging() || isTransforming(),
+  onPress: notePress,
+  cancelItemGesture
+});
+
 // --- Pointer --------------------------------------------------------------
 
 /**
@@ -831,6 +990,19 @@ function releaseFocus(): void {
 }
 
 function onPointerDown(event: PointerEventObject): void {
+  // A finger on the empty area may be the first of a pinch, or pan the view.
+  // Neither ends the text being typed, and ending it here could not be put
+  // back when the gesture turns out to be one: the keyboard closes, the
+  // canvas grows under the fingers, a block left empty is deleted. Konva
+  // cancels the touch, so the field keeps the focus; the tap, if the press
+  // ends as one, is what ends the text (see onClick).
+  if (
+    event.evt.type === "touchstart" &&
+    ui.editingTextId !== null &&
+    isBackdrop(event.target)
+  ) {
+    return;
+  }
   // Before anything changes the selection: the text typed so far would be
   // dropped, and a value typed in the format bar, which is applied when its
   // field loses the focus, would go to the item selected next.
@@ -850,25 +1022,88 @@ function onPointerDown(event: PointerEventObject): void {
   if (id) doc.select(id);
 }
 
+/** Whether the node is the empty part of the canvas, page or work area. */
+function isBackdrop(node: Konva.Node): boolean {
+  return node === node.getStage() || node.hasName(BACKDROP_NODE_NAME);
+}
+
+/**
+ * When a tap or a click outside the image last confirmed a crop. The crop
+ * is over by the time a second tap is reported as a double tap: nothing
+ * else tells that the first one was not a tap on the page.
+ */
+let cropConfirmedAt = Number.NEGATIVE_INFINITY;
+
 function onClick(event: PointerEventObject): void {
-  if (isTransforming()) return;
+  // The press that ends here moved the page: lifting the fingers of a pinch
+  // on the empty area must neither deselect nor confirm a crop.
+  if (gestures.tapSuppressed() || isTransforming()) return;
   const { target } = event;
   if (ui.cropItemId !== null) {
-    if (!target.findAncestor(`.${CROP_NODE_NAME}`)) ui.stopCrop();
-  } else if (
-    target === target.getStage() ||
-    target.hasName(BACKDROP_NODE_NAME)
-  ) {
+    if (!target.findAncestor(`.${CROP_NODE_NAME}`)) {
+      ui.stopCrop();
+      cropConfirmedAt = performance.now();
+    }
+  } else if (isBackdrop(target)) {
+    // Still being typed after a press: that of a finger, which left it to
+    // the tap (see onPointerDown). As on any press outside the text, what
+    // was typed is kept before the selection goes.
+    if (ui.editingTextId !== null) {
+      textEditorRef.value?.commit();
+      releaseFocus();
+    }
     doc.select(null);
   }
 }
 
-function onDoubleClick(event: PointerEventObject): void {
-  if (isTransforming()) return;
-  const id = itemIdOf(event.target);
+/**
+ * Whether a double click or a double tap means nothing. Konva counts the
+ * lift of a finger that pinched as a first tap: a tap right after it is not
+ * the second half of a double tap.
+ */
+function doublePressIgnored(): boolean {
+  return (
+    gestures.tapSuppressed() || gestures.recentlyEnded() || isTransforming()
+  );
+}
+
+/** Opens the item under a double press: a photo to crop, a text to type. */
+function openItem(target: Konva.Node): boolean {
+  const id = itemIdOf(target);
   const item = id ? findItem(id) : undefined;
   if (item?.type === "photo") ui.startCrop(item.id);
   else if (item?.type === "text") ui.startTextEdit(item.id);
+  return item !== undefined;
+}
+
+function onDoubleClick(event: PointerEventObject): void {
+  if (!doublePressIgnored()) openItem(event.target);
+}
+
+/**
+ * Where on the stage the finger that made a tap was lifted. Not the pointer
+ * position of the stage: Konva takes it from the fingers still down, wherever
+ * they are, before the one that was lifted, and a thumb resting on a bar
+ * while the other hand taps would be taken for the tap.
+ */
+function tapPoint(event: PointerEventObject): Point | null {
+  const { evt } = event;
+  const touch = "changedTouches" in evt ? evt.changedTouches.item(0) : null;
+  if (touch) return gestures.toStagePoint(touch.clientX, touch.clientY);
+  return event.target.getStage()?.getPointerPosition() ?? null;
+}
+
+function onDoubleTap(event: PointerEventObject): void {
+  if (doublePressIgnored() || openItem(event.target)) return;
+  // Fingers only: a mouse has its wheel and the keys. Not while cropping,
+  // where a tap outside the image is the way to confirm: two of them
+  // confirm, and do not zoom as well.
+  const confirmedCrop =
+    performance.now() - cropConfirmedAt < Konva.dblClickWindow;
+  const point = tapPoint(event);
+  if (point && !confirmedCrop && isBackdrop(event.target)) {
+    gestures.toggleZoomAt(point);
+  }
 }
 
 // --- Keyboard -------------------------------------------------------------
@@ -908,8 +1143,45 @@ function endNudge(): void {
   doc.commit();
 }
 
+function showPage(index: number): void {
+  // What is being edited belongs to the page shown: see settleEdits.
+  ui.settleEdits();
+  doc.goToPage(index);
+}
+
+/**
+ * The command of a key that changes what is shown, the zoom or the page, or
+ * null when the key is not one.
+ */
+function viewKeyCommand(event: KeyboardEvent): (() => void) | null {
+  if (event.ctrlKey || event.metaKey) {
+    if (event.key === "=" || event.key === "+") {
+      return () => view.zoomBy(ZOOM_STEP);
+    }
+    if (event.key === "-") return () => view.zoomBy(1 / ZOOM_STEP);
+    // Also by its place on the keyboard: where digits are typed with Shift
+    // (a French keyboard), the key alone gives another character.
+    if (event.key === "0" || event.code === "Digit0") return view.zoomToFit;
+    return null;
+  }
+  // A crop is ended with its own keys, not by leaving its page.
+  if (ui.cropItemId !== null) return null;
+  if (event.key === "PageUp") return () => showPage(doc.currentPageIndex - 1);
+  if (event.key === "PageDown") return () => showPage(doc.currentPageIndex + 1);
+  return null;
+}
+
 /** The editing command of a key, or null when the key is not one. */
 function keyCommand(event: KeyboardEvent): (() => void) | null {
+  const viewCommand = viewKeyCommand(event);
+  if (viewCommand) {
+    // Not under an item that follows a pointer: it would jump with the view,
+    // or be left half moved on the page that is no longer shown.
+    return () => {
+      if (!Konva.isDragging()) viewCommand();
+    };
+  }
+
   if (ui.cropItemId !== null) {
     if (event.key === "Enter") return ui.stopCrop;
     if (event.key === "Escape") return cancelCrop;
@@ -936,6 +1208,11 @@ function keyCommand(event: KeyboardEvent): (() => void) | null {
 
 function onKeyDown(event: KeyboardEvent): void {
   if (ui.editingTextId !== null || ownsKeys(event.target)) return;
+  // The photo dialog covers the whole page, and a button clicked in it gives
+  // the focus up (see releasePointerFocus): the focus alone would not tell
+  // that the keys are the dialog's. Escape must close it, not deselect an
+  // item nobody sees, and Delete must not remove that item.
+  if (ui.photoDialogOpen) return;
   const command = keyCommand(event);
   if (!command) return;
   // The key is spent: a toolbar button that still has the focus must not
@@ -969,8 +1246,8 @@ async function renderPage(pixelRatio: number): Promise<HTMLCanvasElement> {
   );
   // Every image is tried before giving up, so that one failure does not
   // leave the others unloaded for the next attempt.
-  await Promise.allSettled(Array.from(assetIds, loadImage));
-  const missing = [...assetIds].filter(assetId => !images.has(assetId));
+  await ensureImages(assetIds);
+  const missing = [...assetIds].filter(assetId => !drawableImage(assetId));
   if (missing.length > 0) {
     // The page would be rendered with a grey box in place of each photo.
     throw new Error(`photos could not be decoded: ${missing.join(", ")}`);
@@ -992,6 +1269,7 @@ async function renderPage(pixelRatio: number): Promise<HTMLCanvasElement> {
 onMounted(() => {
   measureContainer();
   if (containerRef.value) resizeObserver.observe(containerRef.value);
+  ui.setCanvasBridge(canvasBridge);
   void loadFonts();
   document.fonts.addEventListener("loadingdone", onFontsChanged);
   // Capture phase: see onKeyDown.
@@ -1003,6 +1281,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resizeObserver.disconnect();
+  ui.setCanvasBridge(null);
   document.fonts.removeEventListener("loadingdone", onFontsChanged);
   window.removeEventListener("keydown", onKeyDown, true);
   window.removeEventListener("keyup", onKeyUp, true);
@@ -1021,9 +1300,12 @@ defineExpose({ renderPage });
   height: 100%;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  /* Not hidden: a hidden box can still be scrolled, and the browser scrolls
+     it to show a focused field that a zoomed view leaves partly outside. */
+  overflow: clip;
   /* Gestures on the page belong to the editor, not to the browser. */
   touch-action: none;
+  overscroll-behavior: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }

@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { FilePicker } from "@capawesome/capacitor-file-picker";
+import type { PickedFile } from "@capawesome/capacitor-file-picker";
 
 export interface DevicePhoto {
   blob: Blob;
@@ -7,6 +8,19 @@ export interface DevicePhoto {
   mimeType: string;
   /** True when the original format was converted to JPEG on import. */
   converted: boolean;
+}
+
+/** A photo chosen in the system picker, not read yet. */
+export interface PickedDevicePhoto {
+  /** File name and type as the picker reports them, before any conversion. */
+  name: string;
+  mimeType: string;
+  /**
+   * Reads the photo, converting it when the web view cannot decode its
+   * format. Reading is left to the caller so that many photos are read one
+   * at a time, and never all held in memory before they are needed.
+   */
+  load(): Promise<DevicePhoto>;
 }
 
 interface ImageConvertPlugin {
@@ -50,24 +64,7 @@ async function convertToJpeg(uri: string): Promise<Blob> {
   }
 }
 
-/**
- * Picks one photo with the system picker. On Android this is the Photo Picker,
- * which needs no permission and no Google account. Returns null on cancel.
- */
-export async function pickDevicePhoto(): Promise<DevicePhoto | null> {
-  let file;
-  try {
-    const result = Capacitor.isNativePlatform()
-      ? await FilePicker.pickImages({ limit: 1 })
-      : await FilePicker.pickFiles({ types: ["image/*"], limit: 1 });
-    file = result.files[0];
-  } catch (error) {
-    // The plugin rejects when the user backs out of the picker.
-    if (error instanceof Error && /cancel/i.test(error.message)) return null;
-    throw error;
-  }
-  if (!file) return null;
-
+async function loadFile(file: PickedFile): Promise<DevicePhoto> {
   if (
     Capacitor.getPlatform() === "android" &&
     file.path &&
@@ -83,7 +80,6 @@ export async function pickDevicePhoto(): Promise<DevicePhoto | null> {
 
   let blob = file.blob;
   if (!blob) {
-    // Android: read the content right away; access to the URI is temporary.
     const source =
       file.webPath ??
       (file.path ? Capacitor.convertFileSrc(file.path) : undefined);
@@ -91,4 +87,49 @@ export async function pickDevicePhoto(): Promise<DevicePhoto | null> {
     blob = await readBlob(source);
   }
   return { blob, name: file.name, mimeType: file.mimeType, converted: false };
+}
+
+/**
+ * Lets the user choose photos with the system picker. On Android this is the
+ * Photo Picker, which needs no permission and no Google account. Returns
+ * null when the user backs out.
+ *
+ * The picker only knows "one" and "as many as the system allows".
+ */
+export async function pickDevicePhotos(options: {
+  multiple: boolean;
+}): Promise<PickedDevicePhoto[] | null> {
+  const limit = options.multiple ? 0 : 1;
+  let files: PickedFile[];
+  try {
+    const result = Capacitor.isNativePlatform()
+      ? await FilePicker.pickImages({ limit })
+      : await FilePicker.pickFiles({ types: ["image/*"], limit });
+    files = result.files;
+  } catch (error) {
+    // The plugin rejects when the user backs out of the picker.
+    if (error instanceof Error && /cancel/i.test(error.message)) return null;
+    throw error;
+  }
+  if (files.length === 0) return null;
+
+  return files.map(file => {
+    // In a browser the plugin hands over the file itself and, with it, an
+    // object URL nobody reads: left alone, it would keep the file in memory
+    // after its photo has been removed from the tray.
+    if (file.blob && file.webPath?.startsWith("blob:")) {
+      URL.revokeObjectURL(file.webPath);
+    }
+    return {
+      name: file.name,
+      mimeType: file.mimeType,
+      load: () => loadFile(file)
+    };
+  });
+}
+
+/** Picks and reads one photo; null when the user backs out. */
+export async function pickDevicePhoto(): Promise<DevicePhoto | null> {
+  const picked = await pickDevicePhotos({ multiple: false });
+  return picked?.[0]?.load() ?? null;
 }

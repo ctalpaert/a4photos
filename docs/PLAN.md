@@ -165,7 +165,77 @@ Reste à vérifier sur un appareil tactile (rien n'a été testé au doigt) :
 - La route `/prototype` reste embarquée jusqu'au test Chromebook.
 - Le zoom par pincement est prévu en phase 3.
 
+Phases 1 et 2 validées par le propriétaire du produit le 28 novembre 2026.
+
 ### 3. Mise en page de l'application
+
+**Conception prête le 30 novembre 2026, implémentation en attente du feu vert.**
+Détail technique (en anglais) : `docs/phase3/implementation-plan.md` et les trois études du même dossier.
+
+Résumé de la conception :
+- Trois paliers de largeur : barre compacte sous 600 px ; navigation entre pages dans la barre
+  du haut à partir de 760 px (sinon barre en bas) ; panneau photos ancré à gauche (280 px)
+  à partir de 1024 px, sinon boîte de dialogue plein écran ouverte par le bouton « Photos ».
+- Panneau photos : bouton « Ajouter des photos » (sélecteur système, sélection multiple),
+  bac de vignettes, toucher ou glisser pour poser sur la page, emplacement réservé pour
+  la source Google Photos de la phase 4. Aucune dépendance à une connexion Google.
+- Mémoire : une vignette et une image d'affichage plafonnée à 2048 px par photo ; l'original
+  est conservé pour l'export. Bac limité à 100 photos.
+- Zoom et déplacement : pincement et glissement au doigt, Ctrl+molette et pavé tactile,
+  zoom maximal de 8 px par mm, la page ne peut pas sortir de l'écran.
+- Lots de travail : socle commun, puis en parallèle images, zoom, barre d'outils, panneau ;
+  enfin câblage du zoom dans le canevas et intégration.
+
+Préalable sans code (à faire sur les appareils) :
+- Pixel 10 : essai au doigt de l'éditeur de la phase 2 **fait le 30 novembre 2026**.
+  Déplacer, pivoter, redimensionner, recadrer et superposer fonctionnent.
+  Non confirmés explicitement : saisie de texte avec le clavier ouvert, petites photos,
+  barres système en thème sombre.
+- Chromebook : le sélecteur de photos système (photos du cloud visibles sans connexion,
+  sélection multiple), qui décide si ce panneau est le chemin principal définitif.
+
+**État au 30 novembre 2026 : implémentée, en attente des essais sur appareils.**
+
+Fait :
+- Habillage en trois paliers (600, 760 et 1024 px), panneau photos ancré ou fenêtre plein écran.
+- Barre d'outils complète ; Ouvrir, Enregistrer, PDF et Imprimer grisés.
+- Navigation entre pages : précédente, suivante, ajouter, supprimer ; PageUp / PageDown.
+- Bac de photos : import multiple, vignettes, compteur d'utilisation, retrait des photos
+  inutilisées, toucher ou glisser (souris) pour poser sur la page.
+- Images : vignette et image d'affichage plafonnée à 2048 px, libérées dès qu'elles ne servent plus.
+- Zoom et déplacement : pincement, glissement, Ctrl+molette, Ctrl + / − / 0, double-appui,
+  contrôle flottant.
+- Le prototype de la phase 1 a sa propre page `/prototype`, visible en build de développement.
+- Vérifié : 761 tests unitaires, lint, typage, builds web et APK debug ; essais à la souris
+  à 1366, 768 et 375 px ; revue croisée, 11 défauts corrigés et revérifiés.
+
+Reste à vérifier sur appareils (rien de tactile n'a été testé pour cette phase) :
+- pincement, déplacement à un doigt, double-appui pour zoomer, second doigt pendant un geste ;
+- import de plusieurs photos, dont des photos du cloud et un HEIC ; fluidité avec six photos de 12 Mpx ;
+- glisser au doigt depuis le bac (réglage `TRAY_TOUCH_DRAG`) ;
+- saisie de texte en vue zoomée avec le clavier ouvert ;
+- bouton retour d'Android, barres système, bas de l'écran ;
+- sur Chromebook : panneau ancré, pavé tactile, Ctrl+molette, redimensionnement de la fenêtre.
+
+Écarts par rapport au plan initial :
+- La source « appareil » est le bouton principal ; Google Photos garde un emplacement pour la phase 4.
+- Navigation entre pages et suppression de page avancées depuis la phase 5.
+- Contrôle de zoom et double-appui hors maquette.
+- Entre 760 et 1023 px, « Supprimer la page » est dans le menu « plus ».
+
+Note pour la phase 6 : `renderPage` dessine aujourd'hui les images d'affichage (2048 px au plus).
+L'export PDF et l'impression devront repartir des originaux pour atteindre 300 dpi.
+
+Décisions du propriétaire (30 novembre 2026) :
+1. Ouvrir, Enregistrer, PDF et Imprimer sont affichés grisés jusqu'à leurs phases.
+2. Import : une photo choisie va sur la page ; plusieurs vont dans le bac.
+3. Navigation entre pages active dès la phase 3, avec « Supprimer la page » sans confirmation
+   (Annuler la restaure) ; une nouvelle page s'insère après la page courante, même orientation.
+4. Zoom : double-appui sur une zone vide (page entière / ×2) et contrôle « − % + » flottant.
+5. Le bouton retour d'Android ne fait rien quand aucune fenêtre n'est ouverte, jusqu'à la phase 5.
+6. Gabarit tablette vérifié sur émulateur et fenêtre Chromebook redimensionnée ;
+   vraie tablette avant le test fermé.
+
 - Barre d'outils, panneau gauche, bascule en plein écran sous le seuil de largeur.
 - Trois gabarits vérifiés : téléphone, tablette, Chromebook 15".
 

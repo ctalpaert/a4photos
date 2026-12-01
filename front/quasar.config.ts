@@ -69,9 +69,10 @@ export default defineConfig(ctx => {
             // if you want to use Vue I18n Legacy API, you need to set `compositionOnly: false`
             // compositionOnly: false,
 
-            // if you want to use named tokens in your Vue I18n messages, such as 'Hello {name}',
-            // you need to set `runtimeOnly: false`
-            // runtimeOnly: false,
+            // Messages with named tokens ('Page {current} of {total}') and
+            // plurals are compiled in the app: the resources of src/i18n are
+            // TypeScript modules, which this plugin does not precompile.
+            runtimeOnly: false,
 
             ssr: ctx.mode.ssr || ctx.mode.ssg,
 
@@ -100,7 +101,11 @@ export default defineConfig(ctx => {
 
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#framework
     framework: {
-      config: {},
+      config: {
+        // Nothing is saved yet: the Android back button must not close the
+        // app, and with it the pages being composed. Dialogs still close.
+        capacitor: { backButtonExit: false }
+      },
 
       // iconSet: 'material-icons', // Quasar icon set
       // lang: 'en-US', // Quasar language pack

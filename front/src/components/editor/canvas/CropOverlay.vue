@@ -46,7 +46,7 @@ import type { PhotoItem, Rect } from "@/editor/types";
 
 const props = defineProps<{
   item: PhotoItem;
-  image: HTMLImageElement | undefined;
+  image: CanvasImageSource | undefined;
   /** Whole source image, in the item's local frame (geometry.fullImageFrame). */
   imageFrame: Rect;
   /** Screen pixels per millimetre: handles keep their size on screen. */

@@ -1,6 +1,32 @@
 /** Free space kept around the page at fit zoom, in screen pixels. */
 export const FIT_PADDING_PX = 16;
 
+/**
+ * Largest zoom, in screen pixels per millimetre. Absolute, so that it does
+ * not change when the keyboard or a panel resizes the canvas; photos are
+ * drawn from bitmaps of DISPLAY_MAX_LONG_SIDE_PX, which look soft beyond it.
+ */
+export const MAX_SCALE_PX_PER_MM = 8;
+/** Factor of one step of the zoom buttons and keys. */
+export const ZOOM_STEP = 1.5;
+/** Zoom reached by a double tap on the page, as a multiple of the fit zoom. */
+export const DOUBLE_TAP_ZOOM = 2;
+/**
+ * How long after an item was pressed a second finger still turns the gesture
+ * into a pinch (the item is put back); later, the second finger is ignored.
+ */
+export const PINCH_TAKEOVER_MS = 300;
+/** How far a press moves before it drags, by the kind of event that made it. */
+export const DRAG_DISTANCE_PX = { mouse: 3, touch: 8 };
+/** Space kept between a text being edited and the edge of the zoomed view. */
+export const REVEAL_MARGIN_PX = 24;
+/** Zoom change per pixel of wheel movement, as an exponent. */
+export const WHEEL_ZOOM_RATE = 0.01;
+/** Most pixels one wheel event zooms by: a mouse notch is about 100. */
+export const WHEEL_MAX_STEP_PX = 30;
+/** Pixels in one line, for wheels that report lines. */
+export const WHEEL_LINE_PX = 16;
+
 /** Smallest side an item can be resized to. */
 export const MIN_ITEM_SIDE_MM = 5;
 

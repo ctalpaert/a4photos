@@ -6,6 +6,7 @@ import {
   clampCentreToPage,
   fitWithin,
   fullImageFrame,
+  isOnPage,
   itemBounds,
   itemCorners,
   mmToPt,
@@ -270,6 +271,39 @@ describe("clampCentreToPage", () => {
       x: 297,
       y: 210
     });
+  });
+});
+
+describe("isOnPage", () => {
+  const page = pageSize("portrait");
+
+  it("is true inside the page", () => {
+    expect(isOnPage({ x: 105, y: 148.5 }, page)).toBe(true);
+  });
+
+  it("counts the corners and the edges as the page", () => {
+    expect(isOnPage({ x: 0, y: 0 }, page)).toBe(true);
+    expect(isOnPage({ x: 210, y: 0 }, page)).toBe(true);
+    expect(isOnPage({ x: 210, y: 297 }, page)).toBe(true);
+    expect(isOnPage({ x: 0, y: 297 }, page)).toBe(true);
+    expect(isOnPage({ x: 105, y: 0 }, page)).toBe(true);
+    expect(isOnPage({ x: 210, y: 100 }, page)).toBe(true);
+    expect(isOnPage({ x: 105, y: 297 }, page)).toBe(true);
+    expect(isOnPage({ x: 0, y: 100 }, page)).toBe(true);
+  });
+
+  it("is false beyond each of the four edges", () => {
+    expect(isOnPage({ x: -0.01, y: 100 }, page)).toBe(false);
+    expect(isOnPage({ x: 210.01, y: 100 }, page)).toBe(false);
+    expect(isOnPage({ x: 105, y: -0.01 }, page)).toBe(false);
+    expect(isOnPage({ x: 105, y: 297.01 }, page)).toBe(false);
+  });
+
+  it("follows the size it is given, not a fixed orientation", () => {
+    const landscape = pageSize("landscape");
+    expect(isOnPage({ x: 250, y: 100 }, landscape)).toBe(true);
+    expect(isOnPage({ x: 250, y: 100 }, page)).toBe(false);
+    expect(isOnPage({ x: 100, y: 250 }, landscape)).toBe(false);
   });
 });
 

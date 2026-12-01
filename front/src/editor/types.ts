@@ -73,10 +73,16 @@ export interface Project {
   pages: Page[];
 }
 
+/** Where a source image was imported from. */
+export type AssetSource = "device" | "google" | "sample";
+
 /** A source image, kept at its original bytes; dimensions are in pixels. */
 export interface Asset {
   id: string;
   blob: Blob;
   width: number;
   height: number;
+  /** File name at the source, shown to the user; may be empty. */
+  name: string;
+  source: AssetSource;
 }

@@ -20,6 +20,9 @@ node_modules
 /src-capacitor/www
 /src-capacitor/node_modules
 
+# Test results written by editor integrations of vitest
+/.vitest
+
 # Log files
 npm-debug.log*
 yarn-debug.log*

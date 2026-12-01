@@ -149,6 +149,16 @@ export function clampCentreToPage(
   };
 }
 
+/** True for a point of the page, its edges included. */
+export function isOnPage(point: Point, page: Size): boolean {
+  return (
+    point.x >= 0 &&
+    point.x <= page.width &&
+    point.y >= 0 &&
+    point.y <= page.height
+  );
+}
+
 /**
  * Where the whole source image sits given the current crop, in the item's
  * local unrotated frame: millimetres, relative to the item centre.

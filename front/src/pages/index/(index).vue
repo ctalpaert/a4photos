@@ -1,44 +1,78 @@
 <template>
   <q-page
     class="editor-page"
-    :class="{ 'editor-page--narrow': narrow }"
+    :class="{ 'editor-page--bottom-bar': bottomBar !== null }"
     :style-fn="pageStyle"
   >
-    <div class="editor-page__canvas">
-      <EditorCanvas :page-align="narrow ? 'top' : 'centre'" />
+    <div class="editor-page__work" :style="floatingStyle">
+      <EditorCanvas
+        :page-align="layout.compactToolbar ? 'top' : 'centre'"
+        :covered-edges="coveredEdges"
+        :bottom-reserve="ZOOM_CONTROL_RESERVE_PX"
+      />
+      <div class="editor-page__floating">
+        <!-- The bar is only there for a text: the element around it always
+             is, and tells how much of the canvas the bar covers. -->
+        <div
+          v-if="!layout.compactToolbar"
+          ref="formatBarSlot"
+          class="editor-page__format-bar"
+          :class="{ 'editor-page__format-bar--bottom': barEdge === 'bottom' }"
+        >
+          <TextFormatBar />
+        </div>
+        <div class="editor-page__zoom"><ZoomControl /></div>
+      </div>
     </div>
-    <TextFormatBar
-      class="editor-page__format-bar"
-      :class="{
-        'editor-page__format-bar--bottom': !narrow && barEdge === 'bottom'
-      }"
-      :docked="narrow"
-    />
+
+    <!-- One bar at most under the page: they replace each other. -->
+    <div v-if="bottomBar !== null" class="editor-page__bottom">
+      <TextFormatBar
+        v-if="bottomBar === 'format'"
+        class="editor-page__docked-bar"
+        docked
+      />
+      <PageNavigator v-else spread />
+    </div>
   </q-page>
 </template>
 
 <script setup lang="ts">
-import { useQuasar } from "quasar";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
 import EditorCanvas from "@/components/editor/EditorCanvas.vue";
+import PageNavigator from "@/components/editor/PageNavigator.vue";
 import TextFormatBar from "@/components/editor/TextFormatBar.vue";
+import ZoomControl from "@/components/editor/ZoomControl.vue";
+import { useEditorLayout } from "@/composables/use-editor-layout";
 import { barEdgeAwayFrom } from "@/editor/canvas/placement";
 import type { BarEdge } from "@/editor/canvas/placement";
 import { pageSize } from "@/editor/geometry";
+import { FLOATING_INSET_PX, ZOOM_CONTROL_RESERVE_PX } from "@/editor/layout";
+import { toolbarPlan } from "@/editor/toolbar";
 import { useDocumentStore } from "@/stores/document";
 import { useEditorUiStore } from "@/stores/editor-ui";
 
-const $q = useQuasar();
 const documentStore = useDocumentStore();
 const editorUi = useEditorUiStore();
+const layout = useEditorLayout();
 
 /**
- * A phone held upright: there is no room beside the page for the format bar
- * of a text, which would cover the page, and the text being typed with it.
- * The bar then takes a row under the canvas instead.
+ * The bar under the page, if any.
+ *
+ * On a phone held upright there is no room beside the page for the format
+ * bar of a text, which would cover the page, and the text being typed with
+ * it: the bar takes a row under the canvas instead. It takes the place of
+ * the page bar rather than a second row, which would cost the page as much
+ * again once the keyboard is open, for buttons nobody uses while typing.
  */
-const narrow = computed(() => $q.screen.lt.sm);
+const bottomBar = computed<"format" | "pages" | null>(() => {
+  if (toolbarPlan(layout.value).pageNavPlace === "header") return null;
+  return layout.value.compactToolbar &&
+    documentStore.selectedItem?.type === "text"
+    ? "format"
+    : "pages";
+});
 
 /**
  * Edge of the work area the floating format bar is on: the one away from
@@ -63,18 +97,57 @@ watch(
   { immediate: true }
 );
 
+/** The gap around the floating controls, for the style that lays them out. */
+const floatingStyle = { "--editor-floating-inset": `${FLOATING_INSET_PX}px` };
+
+const formatBarSlot = useTemplateRef<HTMLDivElement>("formatBarSlot");
+/** Height of the floating format bar as it is laid out; 0 without one. */
+const formatBarHeight = ref(0);
+
+// Measured, not worked out: the bar is one row or two, by the width it gets
+// on the edge it is on and by the orientation of the window.
+const formatBarObserver = new ResizeObserver(() => {
+  formatBarHeight.value = formatBarSlot.value?.offsetHeight ?? 0;
+});
+
+watch(
+  formatBarSlot,
+  (element, _previous, onCleanup) => {
+    if (!element) {
+      formatBarHeight.value = 0;
+      return;
+    }
+    formatBarObserver.observe(element);
+    onCleanup(() => formatBarObserver.unobserve(element));
+  },
+  { immediate: true }
+);
+
+onBeforeUnmount(() => formatBarObserver.disconnect());
+
+/**
+ * What the floating controls cover of the top and of the bottom of the
+ * canvas while the view is zoomed, which is when the canvas asks: the zoom
+ * buttons are then shown at every width.
+ */
+const coveredEdges = computed(() => {
+  const bar =
+    formatBarHeight.value > 0 ? formatBarHeight.value + FLOATING_INSET_PX : 0;
+  return {
+    top: barEdge.value === "top" ? bar : 0,
+    bottom: Math.max(
+      barEdge.value === "bottom" ? bar : 0,
+      ZOOM_CONTROL_RESERVE_PX
+    )
+  };
+});
+
 /**
  * Quasar only gives a page a minimum height: the canvas needs a definite one
  * to fit the A4 page in the space left under the header, without page scroll.
- *
- * In the Android app the web view also lies under the system navigation bar:
- * that strip is left out, or the bottom of the A4 page would be drawn under
- * the bar. The variable only exists in the app, hence its fallback.
  */
 function pageStyle(offset: number, height: number): { height: string } {
-  return {
-    height: `calc(${height - offset}px - var(--q-safe-area-inset-bottom, 0px))`
-  };
+  return { height: `${height - offset}px` };
 }
 </script>
 
@@ -82,16 +155,30 @@ function pageStyle(offset: number, height: number): { height: string } {
 .editor-page {
   display: flex;
   flex-direction: column;
+  // In the Android app the web view also lies under the system navigation
+  // bar: that strip is left out, or the bottom of the A4 page would be drawn
+  // under the bar. It keeps the colour of the work area.
+  padding-bottom: var(--q-safe-area-inset-bottom, 0px);
   overflow: hidden;
   background: $grey-3;
 }
 
-.editor-page__canvas {
+// The bar under the page then runs down to the edge of the screen, white
+// under the navigation bar, and leaves the strip out itself.
+.editor-page--bottom-bar {
+  padding-bottom: 0;
+}
+
+.editor-page__work {
   position: relative;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
+  // What a screen held in landscape has on its sides (camera cutout,
+  // three-button navigation bar) would hide a zoomed page.
+  padding-right: var(--editor-safe-right, 0px);
+  padding-left: var(--editor-safe-left, 0px);
 
   // The canvas fills the work area whatever sizing its root element declares.
   > * {
@@ -101,31 +188,69 @@ function pageStyle(offset: number, height: number): { height: string } {
   }
 }
 
-// Floats over the work area instead of taking a row of the layout: resizing
+// What floats over the canvas instead of taking a row of the layout: resizing
 // the canvas when a text is selected would move the page under the pointer,
 // in the middle of a drag or between the two clicks of a double-click.
-.editor-page__format-bar {
+//
+// One grid cell over the whole work area, split in two columns: the zoom
+// buttons take the width they need on the right, and a format bar on the
+// bottom edge gets what is left, so that neither covers the other.
+.editor-page__floating {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: var(--editor-floating-inset);
+  right: calc(var(--editor-floating-inset) + var(--editor-safe-right, 0px));
+  bottom: var(--editor-floating-inset);
+  left: calc(var(--editor-floating-inset) + var(--editor-safe-left, 0px));
   z-index: 1;
-  max-width: calc(100% - 16px);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  // The canvas under it keeps every press that is not on a control.
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.editor-page__format-bar {
+  grid-row: 1;
+  // On the top edge nothing is beside the bar: it may span both columns.
+  grid-column: 1 / -1;
+  align-self: start;
+  justify-self: start;
+  max-width: 100%;
 }
 
 .editor-page__format-bar--bottom {
-  top: auto;
-  bottom: 8px;
+  grid-column: 1;
+  align-self: end;
 }
 
-// On a narrow screen the row is the lesser evil, and the page is aligned to
+.editor-page__zoom {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: end;
+}
+
+// On a narrow screen a row is the lesser evil, and the page is aligned to
 // the top of the canvas: the row then takes free space under the page, which
 // does not move, as long as that space is as high as the row.
-.editor-page--narrow .editor-page__format-bar {
-  // Still positioned: above the canvas next to it, for its shadow to show.
+.editor-page__bottom {
+  // Positioned: above the canvas next to it, for its shadow to show.
   position: relative;
-  top: auto;
-  left: auto;
+  z-index: 1;
   flex: none;
-  max-width: none;
+  padding-right: var(--editor-safe-right, 0px);
+  padding-bottom: var(--q-safe-area-inset-bottom, 0px);
+  padding-left: var(--editor-safe-left, 0px);
+  background: #fff;
+  box-shadow: $shadow-up-2;
+
+  // The row draws the edge for whichever bar it holds, over its full width.
+  > .editor-page__docked-bar {
+    box-shadow: none;
+  }
 }
 </style>

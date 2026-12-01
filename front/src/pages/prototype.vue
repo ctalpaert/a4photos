@@ -1,124 +1,144 @@
 <!--
   Phase 1 throwaway prototype: proves the Google Photos round trip on a real
   device before the editor is built. Strings are intentionally not translated.
+
+  It has a layout of its own: it is not part of the editor and must not get
+  its toolbar or its photo panel.
 -->
 <template>
-  <q-page class="q-pa-md">
-    <div class="row q-col-gutter-md">
-      <div class="col-12 col-md-5">
-        <div class="text-subtitle1 q-mb-sm">Phase 1 prototype</div>
-        <div class="text-caption text-grey-8 q-mb-md">
-          Platform: {{ platform }} ·
-          {{ connected ? "connected" : "not connected" }}
-        </div>
-
-        <q-banner
-          v-if="needsClientId"
-          dense
-          rounded
-          class="bg-orange-2 q-mb-md"
-        >
-          Set GOOGLE_WEB_CLIENT_ID in src/config/google.ts to test in a browser.
-        </q-banner>
-
-        <div class="column q-gutter-sm">
-          <q-btn
-            no-caps
-            unelevated
-            color="primary"
-            icon="login"
-            label="Connect to Google"
-            :disable="busy"
-            @click="connect"
-          />
-          <q-btn
-            no-caps
-            outline
-            color="primary"
-            icon="photo_library"
-            label="Add from Google Photos"
-            :disable="busy || !connected"
-            @click="pick('customTab')"
-          />
-          <q-btn
-            v-if="native"
-            no-caps
-            outline
-            color="primary"
-            icon="open_in_new"
-            label="Add from Google Photos (external open)"
-            :disable="busy || !connected"
-            @click="pick('external')"
-          />
-          <q-btn
-            no-caps
-            outline
-            color="primary"
-            icon="smartphone"
-            label="From this device"
-            :disable="busy"
-            @click="pickFromDevice"
-          />
-          <q-btn
-            v-if="waiting"
-            no-caps
-            flat
-            color="negative"
-            icon="close"
-            label="Stop waiting"
-            @click="stopWaiting"
-          />
-          <q-btn
-            no-caps
-            flat
-            color="grey-8"
-            icon="logout"
-            label="Disconnect"
-            :disable="busy || !connected"
-            @click="signOut"
-          />
-        </div>
-
-        <div class="row items-center q-mt-lg q-mb-xs">
-          <div class="text-subtitle2">Log</div>
-          <q-space />
-          <q-btn
-            flat
-            dense
-            no-caps
-            size="sm"
-            icon="content_copy"
-            label="Copy"
-            @click="copyLog"
-          />
-          <q-btn
-            flat
-            dense
-            no-caps
-            size="sm"
-            icon="delete"
-            label="Clear"
-            @click="lines = []"
-          />
-        </div>
-        <pre class="log">{{ lines.join("\n") }}</pre>
-      </div>
-
-      <div class="col-12 col-md-7">
-        <div v-if="imageUrl" class="text-caption text-grey-8 q-mb-xs">{{
-          imageInfo
-        }}</div>
-        <img
-          v-if="imageUrl"
-          :src="imageUrl"
-          class="preview"
-          alt="Picked photo"
-          @error="onImageError"
+  <q-layout view="hHh lpR fFf">
+    <q-header bordered class="bg-white text-grey-8">
+      <q-toolbar>
+        <q-btn
+          flat
+          round
+          icon="arrow_back"
+          to="/"
+          aria-label="Back to the editor"
         />
-        <div v-else class="text-grey-7">No photo yet.</div>
-      </div>
-    </div>
-  </q-page>
+        <q-toolbar-title>Phase 1 prototype</q-toolbar-title>
+      </q-toolbar>
+    </q-header>
+
+    <q-page-container>
+      <q-page class="q-pa-md">
+        <div class="row q-col-gutter-md">
+          <div class="col-12 col-md-5">
+            <div class="text-caption text-grey-8 q-mb-md">
+              Platform: {{ platform }} ·
+              {{ connected ? "connected" : "not connected" }}
+            </div>
+
+            <q-banner
+              v-if="needsClientId"
+              dense
+              rounded
+              class="bg-orange-2 q-mb-md"
+            >
+              Set GOOGLE_WEB_CLIENT_ID in src/config/google.ts to test in a
+              browser.
+            </q-banner>
+
+            <div class="column q-gutter-sm">
+              <q-btn
+                no-caps
+                unelevated
+                color="primary"
+                icon="login"
+                label="Connect to Google"
+                :disable="busy"
+                @click="connect"
+              />
+              <q-btn
+                no-caps
+                outline
+                color="primary"
+                icon="photo_library"
+                label="Add from Google Photos"
+                :disable="busy || !connected"
+                @click="pick('customTab')"
+              />
+              <q-btn
+                v-if="native"
+                no-caps
+                outline
+                color="primary"
+                icon="open_in_new"
+                label="Add from Google Photos (external open)"
+                :disable="busy || !connected"
+                @click="pick('external')"
+              />
+              <q-btn
+                no-caps
+                outline
+                color="primary"
+                icon="smartphone"
+                label="From this device"
+                :disable="busy"
+                @click="pickFromDevice"
+              />
+              <q-btn
+                v-if="waiting"
+                no-caps
+                flat
+                color="negative"
+                icon="close"
+                label="Stop waiting"
+                @click="stopWaiting"
+              />
+              <q-btn
+                no-caps
+                flat
+                color="grey-8"
+                icon="logout"
+                label="Disconnect"
+                :disable="busy || !connected"
+                @click="signOut"
+              />
+            </div>
+
+            <div class="row items-center q-mt-lg q-mb-xs">
+              <div class="text-subtitle2">Log</div>
+              <q-space />
+              <q-btn
+                flat
+                dense
+                no-caps
+                size="sm"
+                icon="content_copy"
+                label="Copy"
+                @click="copyLog"
+              />
+              <q-btn
+                flat
+                dense
+                no-caps
+                size="sm"
+                icon="delete"
+                label="Clear"
+                @click="lines = []"
+              />
+            </div>
+            <pre class="log">{{ lines.join("\n") }}</pre>
+          </div>
+
+          <div class="col-12 col-md-7">
+            <div v-if="imageUrl" class="text-caption text-grey-8 q-mb-xs">{{
+              imageInfo
+            }}</div>
+            <img
+              v-if="imageUrl"
+              :src="imageUrl"
+              class="preview"
+              alt="Picked photo"
+              @error="onImageError"
+            />
+            <div v-else class="text-grey-7">No photo yet.</div>
+          </div>
+        </div>
+      </q-page>
+    </q-page-container>
+  </q-layout>
 </template>
 
 <script setup lang="ts">

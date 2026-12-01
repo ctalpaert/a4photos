@@ -3,7 +3,34 @@ body {
   background: #fff;
 }
 
+// What a screen held in landscape has on its sides (camera cutout, three-button
+// navigation bar). Capacitor writes the first variable in the Android app;
+// Quasar only maps the top and bottom ones to its own.
+:root {
+  --editor-safe-left: var(
+    --safe-area-inset-left,
+    env(safe-area-inset-left, 0px)
+  );
+  --editor-safe-right: var(
+    --safe-area-inset-right,
+    env(safe-area-inset-right, 0px)
+  );
+}
+
+// The docked photo panel lies along the left edge and keeps clear of it
+// itself: the page beside the panel has nothing to avoid on that side.
+.editor-layout--docked .q-page-container {
+  --editor-safe-left: 0px;
+}
+
 // Toggle buttons of the editor bars (grid, crop, bold...) while switched on.
 .editor-btn--active {
   background: rgba($primary, 0.12);
+}
+
+// The full-screen photo dialog leaves the status bar and the navigation bar
+// free: what shows behind them is the backdrop, and dimmed it would be a grey
+// strip under the dark icons of the status bar.
+.photo-dialog .q-dialog__backdrop {
+  background: #fff;
 }

@@ -88,8 +88,17 @@
           closes. before-hide, not hide, which comes after the closing
           animation: the press that closes the popup can start a drag, and
           a commit in the middle of it would cut it into two undo steps.
+
+          The popup owns its keys: as a menu it has no role the canvas could
+          tell it by, and the arrows, Page Up and Down, Delete and Escape
+          typed in the colour picker would move, delete or deselect the
+          text, or change the page. The attribute falls through to the
+          element of the popup that takes the focus.
         -->
-        <q-popup-proxy @before-hide="documentStore.commit()">
+        <q-popup-proxy
+          data-editor-keys="own"
+          @before-hide="documentStore.commit()"
+        >
           <q-color
             :model-value="item.color"
             format-model="hex"

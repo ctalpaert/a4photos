@@ -1,11 +1,13 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { watch } from "vue";
 
-import { HISTORY_LIMIT } from "@/editor/constants";
+import { GRID_STEP_MM, HISTORY_LIMIT } from "@/editor/constants";
 import { itemBounds, ptToMm } from "@/editor/geometry";
 import type { Item, PhotoItem, Project, TextItem } from "@/editor/types";
 
 import { useDocumentStore } from "./document";
+import { useEditorUiStore } from "./editor-ui";
 
 type DocumentStore = ReturnType<typeof useDocumentStore>;
 
@@ -953,5 +955,514 @@ describe("serialisation", () => {
     store.loadProject({ version: 1, pages: [] });
     expect(store.pages).toHaveLength(1);
     expect(store.currentPage.items).toEqual([]);
+  });
+});
+
+describe("pageCount", () => {
+  it("follows addPage, removePage, undo and redo", () => {
+    expect(store.pageCount).toBe(1);
+    store.addPage();
+    store.addPage();
+    expect(store.pageCount).toBe(3);
+
+    store.removePage(0);
+    expect(store.pageCount).toBe(2);
+    store.undo();
+    expect(store.pageCount).toBe(3);
+    store.undo();
+    expect(store.pageCount).toBe(2);
+    store.redo();
+    expect(store.pageCount).toBe(3);
+  });
+
+  it("follows a loaded project", () => {
+    store.addPage();
+    store.loadProject({ version: 1, pages: [] });
+    expect(store.pageCount).toBe(1);
+  });
+});
+
+describe("addPage at an index", () => {
+  function pageIds(): string[] {
+    return store.pages.map(page => page.id);
+  }
+
+  it("inserts the page there and shows it", () => {
+    store.addPage();
+    const [first, last] = pageIds();
+    store.goToPage(0);
+    store.addPage("landscape", 1);
+
+    expect(store.pageCount).toBe(3);
+    expect(store.currentPageIndex).toBe(1);
+    expect(store.currentPage.orientation).toBe("landscape");
+    expect(store.currentPage.items).toEqual([]);
+    expect(pageIds()).toEqual([first, store.currentPage.id, last]);
+  });
+
+  it("clears the selection", () => {
+    const id = store.addPhoto("asset-1", 100, 100);
+    expect(store.selectedId).toBe(id);
+    store.addPage("portrait", 1);
+    expect(store.selectedId).toBeNull();
+  });
+
+  it("is one undo step, which comes back to the page it was added from", () => {
+    store.addPage();
+    const [first, last] = pageIds();
+    store.loadProject(store.toProject());
+    store.goToPage(1);
+    store.addPage("portrait", 0);
+    expect(store.currentPageIndex).toBe(0);
+
+    store.undo();
+    expect(pageIds()).toEqual([first, last]);
+    expect(store.currentPageIndex).toBe(1);
+    expect(store.canUndo).toBe(false);
+
+    store.redo();
+    expect(store.pageCount).toBe(3);
+    expect(store.currentPageIndex).toBe(0);
+  });
+
+  it("brings an index outside the document back to its nearest end", () => {
+    store.addPage();
+    store.goToPage(0);
+    const before = pageIds();
+
+    store.addPage("portrait", 99);
+    expect(store.currentPageIndex).toBe(2);
+    expect(pageIds().slice(0, 2)).toEqual(before);
+
+    store.addPage("portrait", -5);
+    expect(store.currentPageIndex).toBe(0);
+    expect(pageIds().slice(1, 3)).toEqual(before);
+  });
+
+  it("appends the page when no index is given, whatever page is shown", () => {
+    store.addPage();
+    store.addPage();
+    const before = pageIds();
+    store.goToPage(0);
+    store.addPage("landscape");
+
+    expect(store.currentPageIndex).toBe(3);
+    expect(pageIds().slice(0, 3)).toEqual(before);
+  });
+});
+
+describe("addPhoto at a point", () => {
+  it("keeps the cascade when no centre is given", () => {
+    const first = item(store.addPhoto("asset-1", 100, 100, {}));
+    const second = item(
+      store.addPhoto("asset-1", 100, 100, { snapToGrid: true })
+    );
+
+    expect([first.x, first.y]).toEqual([105, 148.5]);
+    expect([second.x, second.y]).toEqual([110, 153.5]);
+  });
+
+  it("puts the centre of the photo on the point", () => {
+    const id = store.addPhoto("asset-1", 1600, 1200, {
+      centre: { x: 60.3, y: 80.7 }
+    });
+    const photo = item(id) as PhotoItem;
+
+    expect([photo.x, photo.y]).toEqual([60.3, 80.7]);
+    // Same size and crop as a photo added from a button.
+    expect(photo.width).toBeCloseTo(126, 9);
+    expect(photo.height).toBeCloseTo(94.5, 9);
+    expect(photo.crop).toEqual({ x: 0, y: 0, width: 1600, height: 1200 });
+  });
+
+  it("does not look for a free place: two photos can share a point", () => {
+    const centre = { x: 50, y: 50 };
+    const first = item(store.addPhoto("asset-1", 100, 100, { centre }));
+    const second = item(store.addPhoto("asset-1", 100, 100, { centre }));
+    expect([second.x, second.y]).toEqual([first.x, first.y]);
+  });
+
+  it("brings a point outside the page back to the page", () => {
+    const id = store.addPhoto("asset-1", 100, 100, {
+      centre: { x: -20, y: 400 }
+    });
+    expect(item(id)).toMatchObject({ x: 0, y: 297 });
+
+    store.setOrientation("landscape");
+    const other = store.addPhoto("asset-1", 100, 100, {
+      centre: { x: 400, y: 100 }
+    });
+    expect(item(other)).toMatchObject({ x: 297, y: 100 });
+  });
+
+  it("puts the nearest edges on the grid when it snaps", () => {
+    // 126 x 94.5 mm: the right edge would be at 124 and the top at 34.75.
+    const centre = { x: 61, y: 82 };
+    const snapped = item(
+      store.addPhoto("asset-1", 1600, 1200, { centre, snapToGrid: true })
+    );
+    const bounds = itemBounds(snapped);
+
+    expect(snapped.x).toBeCloseTo(62, 9);
+    expect(snapped.y).toBeCloseTo(82.25, 9);
+    expect((bounds.x + bounds.width) / GRID_STEP_MM).toBeCloseTo(25, 9);
+    expect(bounds.y / GRID_STEP_MM).toBeCloseTo(7, 9);
+
+    const free = item(
+      store.addPhoto("asset-1", 1600, 1200, { centre, snapToGrid: false })
+    );
+    expect([free.x, free.y]).toEqual([61, 82]);
+  });
+
+  it("is one undo step and selects the photo", () => {
+    const id = store.addPhoto("asset-1", 100, 100, {
+      centre: { x: 40, y: 40 }
+    });
+    expect(store.selectedId).toBe(id);
+
+    store.undo();
+    expect(store.currentPage.items).toEqual([]);
+    expect(store.canUndo).toBe(false);
+  });
+});
+
+describe("referencesAsset", () => {
+  it("is true for a photo of any page, shown or not", () => {
+    store.addPhoto("asset-1", 100, 100);
+    store.addPage();
+    store.addPhoto("asset-2", 100, 100);
+
+    expect(store.referencesAsset("asset-1")).toBe(true);
+    expect(store.referencesAsset("asset-2")).toBe(true);
+  });
+
+  it("is true for a deleted photo that undo can bring back", () => {
+    const id = store.addPhoto("asset-1", 100, 100);
+    store.removeItem(id);
+
+    expect(store.currentPage.items).toEqual([]);
+    expect(store.referencesAsset("asset-1")).toBe(true);
+  });
+
+  it("is true for a photo whose addition was undone, until redo is lost", () => {
+    store.addPhoto("asset-1", 100, 100);
+    store.undo();
+    expect(store.canUndo).toBe(false);
+    expect(store.referencesAsset("asset-1")).toBe(true);
+
+    store.addText("Text");
+    expect(store.canRedo).toBe(false);
+    expect(store.referencesAsset("asset-1")).toBe(false);
+  });
+
+  it("is true for a photo that only the last undo step still holds", () => {
+    store.addPhoto("asset-1", 100, 100);
+    store.loadProject(store.toProject());
+    // A change that is not committed yet, as a gesture in progress makes.
+    store.currentPage.items = [];
+
+    expect(store.referencesAsset("asset-1")).toBe(true);
+    store.commit();
+    expect(store.referencesAsset("asset-1")).toBe(true);
+  });
+
+  it("is false once a project is loaded without the photo", () => {
+    const id = store.addPhoto("asset-1", 100, 100);
+    store.removeItem(id);
+    store.loadProject({ version: 1, pages: [] });
+
+    expect(store.referencesAsset("asset-1")).toBe(false);
+  });
+
+  it("is false for an unknown id", () => {
+    store.addPhoto("asset-1", 100, 100);
+    expect(store.referencesAsset("asset-2")).toBe(false);
+    expect(store.referencesAsset("")).toBe(false);
+  });
+
+  it("tells an id from another one that starts with it", () => {
+    store.addPhoto("asset-10", 100, 100);
+    expect(store.referencesAsset("asset-1")).toBe(false);
+    expect(store.referencesAsset("asset-10")).toBe(true);
+  });
+
+  it("is not fooled by a text that reads like a reference", () => {
+    store.addText('"assetId":"asset-1"');
+    expect(store.referencesAsset("asset-1")).toBe(false);
+  });
+});
+
+describe("discardTransient", () => {
+  it("puts a moved item back without touching the history", () => {
+    const id = store.addPhoto("asset-1", 100, 100);
+    store.updateItem(id, { x: 10 });
+    store.updateItem(id, { x: 20 });
+    store.undo();
+    store.updateItem(id, { x: 30, rotation: 45 }, { transient: true });
+    store.discardTransient();
+
+    expect(item(id)).toMatchObject({ x: 10, rotation: 0 });
+    // The redo stack is as it was: a recorded step would have emptied it.
+    expect(store.canRedo).toBe(true);
+    store.redo();
+    expect(item(id).x).toBe(20);
+    expect(store.canRedo).toBe(false);
+    // And so are the steps before it.
+    store.undo();
+    store.undo();
+    expect(item(id).x).toBe(105);
+    store.undo();
+    expect(store.currentPage.items).toEqual([]);
+    expect(store.canUndo).toBe(false);
+  });
+
+  it("leaves nothing for a following commit to record", () => {
+    const id = store.addPhoto("asset-1", 100, 100);
+    store.updateItem(id, { x: 30 }, { transient: true });
+    store.discardTransient();
+    store.commit();
+
+    store.undo();
+    expect(store.currentPage.items).toEqual([]);
+    expect(store.canUndo).toBe(false);
+  });
+
+  it("does nothing when no change is pending", () => {
+    const id = store.addPhoto("asset-1", 100, 100);
+    const page = store.currentPage;
+    store.discardTransient();
+
+    // Not even replaced by an equal copy: nothing has to be drawn again.
+    expect(store.currentPage).toBe(page);
+    expect(store.selectedId).toBe(id);
+    expect(store.canRedo).toBe(false);
+  });
+
+  it("stays on the page shown, which navigation changed since the last step", () => {
+    const id = store.addPhoto("asset-1", 100, 100);
+    store.addPage();
+    store.goToPage(0);
+    store.updateItem(id, { x: 30 }, { transient: true });
+    store.discardTransient();
+
+    expect(store.currentPageIndex).toBe(0);
+    expect(item(id).x).toBe(105);
+    expect(store.pageCount).toBe(2);
+  });
+
+  it("keeps the selection of an item that is still there", () => {
+    const id = store.addPhoto("asset-1", 100, 100);
+    store.updateItem(id, { x: 30 }, { transient: true });
+    store.discardTransient();
+
+    expect(store.selectedId).toBe(id);
+    expect(store.selectedItem).toMatchObject({ id, x: 105 });
+  });
+
+  it("clears the selection of an item that is gone with the changes", () => {
+    store.addPhoto("asset-1", 100, 100);
+    const pending: PhotoItem = {
+      ...(store.currentPage.items[0] as PhotoItem),
+      id: "pending"
+    };
+    store.currentPage.items.push(pending);
+    store.select("pending");
+    expect(store.selectedId).toBe("pending");
+
+    store.discardTransient();
+    expect(itemIds()).not.toContain("pending");
+    expect(store.selectedId).toBeNull();
+  });
+
+  it("drops a derived update made during the gesture", () => {
+    const id = store.addText("Hello");
+    const { width, height } = item(id);
+    store.updateItem(id, { width: 40 }, { transient: true });
+    store.updateItem(id, { height: 30 }, { derived: true });
+    store.discardTransient();
+
+    expect(item(id)).toMatchObject({ width, height });
+    store.undo();
+    expect(store.currentPage.items).toEqual([]);
+    expect(store.canUndo).toBe(false);
+  });
+
+  it("keeps a derived update that joined the last step before the gesture", () => {
+    const id = store.addText("Hello");
+    store.updateItem(id, { height: 30 }, { derived: true });
+    store.updateItem(id, { x: 30 }, { transient: true });
+    store.discardTransient();
+
+    expect(item(id)).toMatchObject({ x: 105, height: 30 });
+  });
+});
+
+describe("a crop in progress when the page changes", () => {
+  const CROPPED = { x: 100, y: 100, width: 800, height: 600 };
+  const FULL = { x: 0, y: 0, width: 1600, height: 1200 };
+
+  let ui: ReturnType<typeof useEditorUiStore>;
+  let id: string;
+  let stopCanvas: () => void;
+
+  beforeEach(() => {
+    ui = useEditorUiStore();
+    id = store.addPhoto("asset-1", 1600, 1200);
+    store.addPage();
+    store.goToPage(0);
+    // What the canvas does when crop mode ends, however it ends: it applies
+    // the rectangle drawn to the item, which it looks up on the page shown.
+    stopCanvas = watch(
+      () => ui.cropItemId,
+      (_current, previous) => {
+        if (previous) store.updateItem(previous, { crop: CROPPED });
+      },
+      { flush: "sync" }
+    );
+    ui.startCrop(id);
+  });
+
+  afterEach(() => {
+    stopCanvas();
+  });
+
+  function cropOnFirstPage(): unknown {
+    const photo = store.pages[0]?.items[0];
+    return photo?.type === "photo" ? photo.crop : undefined;
+  }
+
+  it("is applied as an undo step of its own when settleEdits ends it first", () => {
+    ui.settleEdits();
+    store.goToPage(1);
+
+    expect(ui.cropItemId).toBeNull();
+    expect(store.currentPageIndex).toBe(1);
+    expect(cropOnFirstPage()).toEqual(CROPPED);
+
+    // One step back: the crop only, on the page it was made on.
+    store.undo();
+    expect(store.currentPageIndex).toBe(0);
+    expect(cropOnFirstPage()).toEqual(FULL);
+    expect(store.pageCount).toBe(2);
+    expect(itemIds()).toEqual([id]);
+  });
+
+  it("is applied before a page is added, and not as part of that step", () => {
+    ui.settleEdits();
+    store.addPage(store.currentPage.orientation, 1);
+
+    expect(cropOnFirstPage()).toEqual(CROPPED);
+    store.undo();
+    expect(store.pageCount).toBe(2);
+    expect(cropOnFirstPage()).toEqual(CROPPED);
+    store.undo();
+    expect(cropOnFirstPage()).toEqual(FULL);
+  });
+
+  it("is lost when the page changes while it is still in progress", () => {
+    store.goToPage(1);
+
+    expect(ui.cropItemId).toBeNull();
+    expect(cropOnFirstPage()).toEqual(FULL);
+  });
+});
+
+describe("the current page while the pages change", () => {
+  // What a synchronous watcher sees: it runs inside the action, between the
+  // write of the pages and the write of the index of the page shown.
+  let seen: string[];
+  let stop: () => void;
+
+  beforeEach(() => {
+    store.addPage("landscape");
+    store.addPage("portrait");
+    seen = [];
+    stop = watch(
+      [() => store.pages.length, () => store.currentPageIndex],
+      () => seen.push(store.currentPage.id),
+      { flush: "sync" }
+    );
+  });
+
+  afterEach(() => stop());
+
+  function pageIds(): string[] {
+    return store.pages.map(page => page.id);
+  }
+
+  it("is there when the last page is removed while it is shown", () => {
+    const [first, second] = pageIds();
+
+    expect(() => store.removePage(2)).not.toThrow();
+
+    expect(store.currentPageIndex).toBe(1);
+    expect(store.currentPage.id).toBe(second);
+    expect(pageIds()).toEqual([first, second]);
+    expect(seen.length).toBeGreaterThan(0);
+  });
+
+  it("is there when a page before the last one, which is shown, is removed", () => {
+    const [first, , third] = pageIds();
+
+    expect(() => store.removePage(1)).not.toThrow();
+
+    expect(store.currentPageIndex).toBe(1);
+    expect(store.currentPage.id).toBe(third);
+    expect(pageIds()).toEqual([first, third]);
+  });
+
+  it.each([
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [1, 2],
+    [2, 0]
+  ])("is there when page %i shows and page %i is removed", (shown, removed) => {
+    store.goToPage(shown);
+    const ids = pageIds();
+    const kept = ids.filter((_, index) => index !== removed);
+
+    expect(() => store.removePage(removed)).not.toThrow();
+
+    expect(pageIds()).toEqual(kept);
+    expect(store.currentPage.id).toBe(
+      shown === removed ? kept[Math.min(shown, kept.length - 1)] : ids[shown]
+    );
+  });
+
+  it("is there through undo and redo of added and removed pages", () => {
+    store.removePage(2);
+    store.removePage(1);
+    const history = (): void => {
+      // Back to one page, the first step of all, and forward again.
+      while (store.canUndo) store.undo();
+      while (store.canRedo) store.redo();
+    };
+
+    expect(history).not.toThrow();
+    expect(store.pageCount).toBe(1);
+    expect(store.currentPageIndex).toBe(0);
+  });
+
+  it("is there when an added page is undone from that page", () => {
+    expect(store.currentPageIndex).toBe(2);
+
+    expect(() => store.undo()).not.toThrow();
+
+    expect(store.pageCount).toBe(2);
+    expect(store.currentPageIndex).toBe(1);
+  });
+
+  it("is there when a shorter project is loaded", () => {
+    const project: Project = {
+      version: 1,
+      pages: [{ id: "only", orientation: "portrait", items: [] }]
+    };
+
+    expect(() => store.loadProject(project)).not.toThrow();
+
+    expect(store.currentPageIndex).toBe(0);
+    expect(store.currentPage.id).toBe("only");
+    expect(seen.at(-1)).toBe("only");
   });
 });

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 
+import { constrainDrag } from "@/editor/canvas/placement";
 import {
   DEFAULT_FONT_FAMILY,
   DEFAULT_FONT_SIZE_PT,
@@ -101,6 +102,7 @@ export const useDocumentStore = defineStore("document", () => {
   const selectedItem = computed<Item | null>(
     () => findItem(selectedId.value) ?? null
   );
+  const pageCount = computed(() => pages.value.length);
   const canUndo = computed(() => past.value.length > 0);
   const canRedo = computed(() => future.value.length > 0);
 
@@ -135,9 +137,44 @@ export const useDocumentStore = defineStore("document", () => {
     record(currentPageIndex.value);
   }
 
+  /**
+   * Drops what a gesture changed since the last undo step, as if the gesture
+   * had not been made. The page shown and the history are kept: the page
+   * recorded with the last step may be another one, navigation not being a
+   * step.
+   */
+  function discardTransient(): void {
+    if (snapshot().pages === committed.pages) return;
+    pages.value = JSON.parse(committed.pages) as Page[];
+    if (!selectedItem.value) selectedId.value = null;
+  }
+
+  /**
+   * Changes the pages and the index of the page shown. They are two writes,
+   * made in the order that leaves a page under the index between them: a
+   * synchronous watcher that reads the current page runs right there, inside
+   * the action, and would otherwise make it throw half way.
+   *
+   * @param count number of pages once `change` has run
+   * @param index page shown after the change, one of those `count` pages
+   */
+  function showAfter(count: number, index: number, change: () => void): void {
+    if (currentPageIndex.value < count) {
+      change();
+      currentPageIndex.value = index;
+    } else {
+      // The index is lowered first: it is under `count`, so under the number
+      // of pages there are now, which is higher.
+      currentPageIndex.value = index;
+      change();
+    }
+  }
+
   function restore(target: Snapshot): void {
-    pages.value = JSON.parse(target.pages) as Page[];
-    currentPageIndex.value = target.currentPageIndex;
+    const restored = JSON.parse(target.pages) as Page[];
+    showAfter(restored.length, target.currentPageIndex, () => {
+      pages.value = restored;
+    });
     committed = target;
     if (!selectedItem.value) selectedId.value = null;
   }
@@ -164,10 +201,18 @@ export const useDocumentStore = defineStore("document", () => {
     restore(next);
   }
 
-  function addPage(orientation: Orientation = DEFAULT_ORIENTATION): void {
+  /**
+   * Adds an empty page and shows it: after the last page, or at the given
+   * index, brought back into the document when it is outside.
+   */
+  function addPage(
+    orientation: Orientation = DEFAULT_ORIENTATION,
+    index: number = pages.value.length
+  ): void {
     const pageIndexBefore = currentPageIndex.value;
-    pages.value.push(createPage(orientation));
-    currentPageIndex.value = pages.value.length - 1;
+    const position = Math.min(Math.max(index, 0), pages.value.length);
+    pages.value.splice(position, 0, createPage(orientation));
+    currentPageIndex.value = position;
     selectedId.value = null;
     record(pageIndexBefore);
   }
@@ -175,13 +220,17 @@ export const useDocumentStore = defineStore("document", () => {
   function removePage(index: number): void {
     if (pages.value.length <= 1 || !pages.value[index]) return;
     const pageIndexBefore = currentPageIndex.value;
-    pages.value.splice(index, 1);
-    if (index < pageIndexBefore) {
-      currentPageIndex.value = pageIndexBefore - 1;
-    } else if (index === pageIndexBefore) {
-      currentPageIndex.value = Math.min(index, pages.value.length - 1);
-      selectedId.value = null;
-    }
+    const remaining = pages.value.length - 1;
+    // The page shown stays the same one, unless it is the one removed: the
+    // next page then takes its place, or the previous one after the last.
+    const shown =
+      index < pageIndexBefore
+        ? pageIndexBefore - 1
+        : Math.min(pageIndexBefore, remaining - 1);
+    showAfter(remaining, shown, () => {
+      pages.value.splice(index, 1);
+    });
+    if (index === pageIndexBefore) selectedId.value = null;
     record(pageIndexBefore);
   }
 
@@ -210,10 +259,17 @@ export const useDocumentStore = defineStore("document", () => {
     return item.id;
   }
 
+  /**
+   * Adds a photo to the page shown: where the next free place is, or, for a
+   * photo dropped on the page, with its centre as close to the given point
+   * as a dragged item could be left (on the page, edges on the grid when it
+   * snaps).
+   */
   function addPhoto(
     assetId: string,
     pixelWidth: number,
-    pixelHeight: number
+    pixelHeight: number,
+    options: { centre?: Point; snapToGrid?: boolean } = {}
   ): string {
     const page = currentPage.value;
     const available = pageSize(page.orientation);
@@ -226,7 +282,13 @@ export const useDocumentStore = defineStore("document", () => {
     return addItem({
       id: createId(),
       type: "photo",
-      ...freeCentre(page, size),
+      ...(options.centre
+        ? constrainDrag(
+            { ...size, ...options.centre, rotation: 0 },
+            page.orientation,
+            options.snapToGrid === true
+          )
+        : freeCentre(page, size)),
       ...size,
       rotation: 0,
       assetId,
@@ -314,16 +376,35 @@ export const useDocumentStore = defineStore("document", () => {
     selectedId.value = findItem(id)?.id ?? null;
   }
 
+  /**
+   * Whether an item of the document, as it is or as undo and redo can bring
+   * it back, shows the asset. An asset that is still referenced must be
+   * kept, or a restored photo would have no image.
+   */
+  function referencesAsset(assetId: string): boolean {
+    // Written as the snapshots write it; the closing quote tells the id from
+    // a longer one that starts with it.
+    const reference = `"assetId":${JSON.stringify(assetId)}`;
+    return [
+      snapshot().pages,
+      committed.pages,
+      ...past.value.map(step => step.pages),
+      ...future.value.map(step => step.pages)
+    ].some(json => json.includes(reference));
+  }
+
   function toProject(): Project {
     return { version: 1, pages: clonePages(pages.value) };
   }
 
   function loadProject(project: Project): void {
-    pages.value =
+    const loaded =
       project.pages.length > 0
         ? clonePages(project.pages)
         : [createPage(DEFAULT_ORIENTATION)];
-    currentPageIndex.value = 0;
+    showAfter(loaded.length, 0, () => {
+      pages.value = loaded;
+    });
     selectedId.value = null;
     past.value = [];
     future.value = [];
@@ -336,6 +417,7 @@ export const useDocumentStore = defineStore("document", () => {
     currentPage,
     selectedId,
     selectedItem,
+    pageCount,
     canUndo,
     canRedo,
     addPage,
@@ -350,8 +432,10 @@ export const useDocumentStore = defineStore("document", () => {
     rotateBy,
     select,
     commit,
+    discardTransient,
     undo,
     redo,
+    referencesAsset,
     toProject,
     loadProject
   };
