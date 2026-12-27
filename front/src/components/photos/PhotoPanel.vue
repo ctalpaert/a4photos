@@ -34,8 +34,13 @@ defineProps<{
 .photo-panel {
   display: flex;
   flex-direction: column;
-  // The tray scrolls, not the panel.
+  // The tray scrolls, not the panel...
   min-height: 0;
+  // ...unless the window is too low for the sources and a row of photos (a
+  // phone held in landscape while Google Photos is waited for): the tray
+  // then keeps its least height and the whole panel scrolls.
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: #fff;
 }
 

@@ -1,8 +1,9 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { reactive } from "vue";
 import type { ComputedRef } from "vue";
 
-import { UNAVAILABLE_ACTIONS } from "@/editor/toolbar";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import type { ToolbarActionKey } from "@/editor/toolbar";
 import { useDocumentStore } from "@/stores/document";
 import { useEditorUiStore } from "@/stores/editor-ui";
@@ -17,6 +18,34 @@ vi.mock("vue-i18n", () => ({
   useI18n: () => ({ t: (key: string) => key })
 }));
 
+// The project store is tested on its own, with its services: here it is
+// what the actions read of it. The five actions that go through it are
+// tested with use-project-actions.
+const mocks = vi.hoisted(() => ({
+  notify: vi.fn(),
+  project: {
+    busy: false,
+    canReplace: true,
+    dirty: false,
+    progress: null as { activity: string; done: number; total: number } | null
+  },
+  projectActions: {
+    newDocument: vi.fn(() => Promise.resolve()),
+    open: vi.fn(() => Promise.resolve()),
+    save: vi.fn(() => Promise.resolve()),
+    exportPdf: vi.fn(() => Promise.resolve()),
+    print: vi.fn(() => Promise.resolve())
+  }
+}));
+
+vi.mock("@/stores/project", () => ({ useProjectStore: () => project }));
+vi.mock("./use-notify", () => ({ useNotify: () => mocks.notify }));
+vi.mock("./use-project-actions", () => ({
+  useProjectActions: () => mocks.projectActions
+}));
+
+const project = reactive(mocks.project);
+
 let documentStore: ReturnType<typeof useDocumentStore>;
 let editorUi: ReturnType<typeof useEditorUiStore>;
 let library: ReturnType<typeof useLibraryStore>;
@@ -24,6 +53,13 @@ let view: ReturnType<typeof useViewStore>;
 let actions: ComputedRef<Record<ToolbarActionKey, ToolbarAction>>;
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(project, {
+    busy: false,
+    canReplace: true,
+    dirty: false,
+    progress: null
+  });
   setActivePinia(createPinia());
   documentStore = useDocumentStore();
   editorUi = useEditorUiStore();
@@ -56,18 +92,6 @@ describe("action registry", () => {
     expect(new Set(all.map(action => action.label)).size).toBe(all.length);
   });
 
-  it("shows the file actions disabled, and running them changes nothing", () => {
-    const before = JSON.stringify(documentStore.toProject());
-
-    for (const key of UNAVAILABLE_ACTIONS) {
-      expect(actions.value[key].disable).toBe(true);
-      run(key);
-    }
-
-    expect(JSON.stringify(documentStore.toProject())).toBe(before);
-    expect(documentStore.canUndo).toBe(false);
-  });
-
   it("follows the stores", () => {
     expect(actions.value.undo.disable).toBe(true);
     expect(actions.value.delete.disable).toBe(true);
@@ -96,13 +120,119 @@ describe("photos", () => {
     expect(actions.value.photos.busy).toBe(false);
   });
 
-  it("is the only action that can be busy", () => {
+  it("is not busy while the library is only locked by the project", () => {
+    library.lock();
+
+    expect(library.busy).toBe(true);
+    expect(actions.value.photos.busy).toBe(false);
+  });
+
+  it("is the only action an import makes busy", () => {
     library.progress = { phase: "picking", done: 0, total: 0 };
 
     const busy = Object.values(actions.value)
       .filter(action => action.busy)
       .map(action => action.key);
     expect(busy).toEqual(["photos"]);
+  });
+});
+
+describe("document actions", () => {
+  it("start new, open and save", () => {
+    run("new");
+    expect(mocks.projectActions.newDocument).toHaveBeenCalledTimes(1);
+
+    run("open");
+    expect(mocks.projectActions.open).toHaveBeenCalledTimes(1);
+
+    run("save");
+    expect(mocks.projectActions.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("are all three allowed on a document without changes or file", () => {
+    expect(actions.value.new.disable).toBe(false);
+    expect(actions.value.open.disable).toBe(false);
+    expect(actions.value.save.disable).toBe(false);
+  });
+
+  it("refuse new and open, not save, while an import runs", () => {
+    project.canReplace = false;
+
+    expect(actions.value.new.disable).toBe(true);
+    expect(actions.value.open.disable).toBe(true);
+    expect(actions.value.save.disable).toBe(false);
+  });
+
+  it("refuse all three while the project is busy", () => {
+    project.busy = true;
+    project.canReplace = false;
+
+    expect(actions.value.new.disable).toBe(true);
+    expect(actions.value.open.disable).toBe(true);
+    expect(actions.value.save.disable).toBe(true);
+  });
+
+  it("show save as busy while the document is written, and only then", () => {
+    project.progress = { activity: "opening", done: 0, total: 0 };
+    expect(actions.value.save.busy).toBe(false);
+
+    project.progress = { activity: "saving", done: 40, total: 100 };
+    expect(actions.value.save.busy).toBe(true);
+    expect(actions.value.open.busy).toBe(false);
+  });
+
+  it("start the PDF export and the print", () => {
+    run("exportPdf");
+    expect(mocks.projectActions.exportPdf).toHaveBeenCalledTimes(1);
+    expect(mocks.projectActions.print).not.toHaveBeenCalled();
+
+    run("print");
+    expect(mocks.projectActions.print).toHaveBeenCalledTimes(1);
+  });
+
+  it("allow the PDF export and the print on a document without changes or file", () => {
+    expect(actions.value.exportPdf.disable).toBe(false);
+    expect(actions.value.print.disable).toBe(false);
+  });
+
+  it("refuse the PDF export and the print while an import runs or the project is busy", () => {
+    project.canReplace = false;
+
+    expect(actions.value.exportPdf.disable).toBe(true);
+    expect(actions.value.print.disable).toBe(true);
+
+    project.busy = true;
+
+    expect(actions.value.exportPdf.disable).toBe(true);
+    expect(actions.value.print.disable).toBe(true);
+  });
+
+  it("show as busy the one of export and print that runs, and only that one", () => {
+    project.progress = { activity: "exporting", done: 3, total: 12 };
+    expect(actions.value.exportPdf.busy).toBe(true);
+    expect(actions.value.print.busy).toBe(false);
+    expect(actions.value.save.busy).toBe(false);
+
+    project.progress = { activity: "printing", done: 0, total: 0 };
+    expect(actions.value.exportPdf.busy).toBe(false);
+    expect(actions.value.print.busy).toBe(true);
+
+    project.progress = { activity: "saving", done: 40, total: 100 };
+    expect(actions.value.exportPdf.busy).toBe(false);
+    expect(actions.value.print.busy).toBe(false);
+  });
+
+  it("draw the attention to save while changes are in no file", () => {
+    expect(actions.value.save.attention).toBe(false);
+
+    project.dirty = true;
+
+    const waiting = Object.values(actions.value)
+      .filter(action => action.attention)
+      .map(action => action.key);
+    expect(waiting).toEqual(["save"]);
+    // Save is still what it was: the dot is no state of the button.
+    expect(actions.value.save.disable).toBe(false);
   });
 });
 
@@ -238,6 +368,71 @@ describe("page actions", () => {
     expect(documentStore.currentPage.items).toEqual([]);
     expect(pageIds()[0]).toBe(first);
     expect(pageIds()[2]).toBe(last);
+  });
+
+  it("say nothing while there is room", () => {
+    run("addPage");
+    run("addText");
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it("add no page to a document that is full, and say so", () => {
+    for (let count = 1; count < PROJECT_LIMITS.pages; count++) {
+      documentStore.addPage();
+    }
+    const revision = documentStore.revision;
+    const shown = documentStore.currentPageIndex;
+    // Enabled: a disabled button could not say why.
+    expect(actions.value.addPage.disable).toBe(false);
+
+    run("addPage");
+
+    expect(documentStore.pageCount).toBe(PROJECT_LIMITS.pages);
+    expect(documentStore.currentPageIndex).toBe(shown);
+    expect(documentStore.revision).toBe(revision);
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith({
+      type: "info",
+      message: "editor.limits.pages"
+    });
+  });
+
+  it("leave a crop in progress alone when no page can be added", () => {
+    for (let count = 1; count < PROJECT_LIMITS.pages; count++) {
+      documentStore.addPage();
+    }
+    const photo = documentStore.addPhoto("asset-1", 400, 300);
+    editorUi.startCrop(photo);
+
+    run("addPage");
+
+    expect(editorUi.cropItemId).toBe(photo);
+  });
+
+  it("add no text to a page that is full, and say so", () => {
+    for (let count = 0; count < PROJECT_LIMITS.itemsPerPage; count++) {
+      documentStore.addText("x");
+    }
+    const revision = documentStore.revision;
+    const selected = documentStore.selectedId;
+    expect(actions.value.addText.disable).toBe(false);
+
+    run("addText");
+
+    expect(documentStore.currentPage.items).toHaveLength(
+      PROJECT_LIMITS.itemsPerPage
+    );
+    expect(documentStore.revision).toBe(revision);
+    expect(documentStore.selectedId).toBe(selected);
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith({
+      type: "info",
+      message: "editor.limits.items"
+    });
+
+    // The limit is the one of a page: the next one takes a text.
+    documentStore.addPage();
+    run("addText");
+    expect(documentStore.currentPage.items).toHaveLength(1);
+    expect(mocks.notify).toHaveBeenCalledOnce();
   });
 
   it("add a page as one undo step, which undo leaves for the page it was added from", () => {

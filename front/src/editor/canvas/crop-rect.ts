@@ -57,6 +57,34 @@ export function cropHandlePoint(rect: Rect, handle: CropHandle): Point {
   return { x, y };
 }
 
+const HANDLE_ANGLES: Record<CropHandle, number> = {
+  top: 0,
+  "top-right": 45,
+  right: 90,
+  "bottom-right": 135,
+  bottom: 180,
+  "bottom-left": 225,
+  left: 270,
+  "top-left": 315
+};
+
+/** Two-headed arrows of CSS, by the angle of their axis from the vertical. */
+const RESIZE_CURSORS = [
+  "ns-resize",
+  "nesw-resize",
+  "ew-resize",
+  "nwse-resize"
+] as const;
+
+/**
+ * The mouse cursor over a handle: the arrow along which the handle moves on
+ * the screen, which the rotation of the photo turns with it.
+ */
+export function cropHandleCursor(handle: CropHandle, rotation: number): string {
+  const steps = Math.round((HANDLE_ANGLES[handle] + rotation) / 45);
+  return RESIZE_CURSORS[((steps % 4) + 4) % 4] ?? "move";
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }

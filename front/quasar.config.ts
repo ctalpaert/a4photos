@@ -11,7 +11,7 @@ export default defineConfig(ctx => {
     // app boot file (/src/boot)
     // --> boot files are part of "main.js"
     // https://v2.quasar.dev/quasar-cli-vite/boot-files
-    boot: ["i18n"],
+    boot: ["i18n", "device", "project"],
 
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#css
     css: ["app.scss"],
@@ -102,8 +102,9 @@ export default defineConfig(ctx => {
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#framework
     framework: {
       config: {
-        // Nothing is saved yet: the Android back button must not close the
-        // app, and with it the pages being composed. Dialogs still close.
+        // Quasar only closes dialogs and menus with the Android back button.
+        // Closing the app is done in boot/project.ts, which first writes the
+        // work to the autosave; Quasar would close without waiting for it.
         capacitor: { backButtonExit: false }
       },
 

@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   DISPLAY_MAX_LONG_SIDE_PX,
+  IMPORT_LONG_SIDE_PX,
+  IMPORT_REDUCE_ABOVE_PIXELS,
   THUMBNAIL_MAX_LONG_SIDE_PX,
   THUMBNAIL_SHORT_SIDE_PX
 } from "./constants";
 import {
   bitmapBytes,
+  exceedsImportLimit,
   renditionSize,
   scaleCrop,
   thumbnailSize
@@ -135,5 +138,45 @@ describe("scaleCrop", () => {
 describe("bitmapBytes", () => {
   it("counts four bytes for each pixel", () => {
     expect(bitmapBytes({ width: 2048, height: 1536 })).toBe(12_582_912);
+  });
+});
+
+describe("exceedsImportLimit", () => {
+  it("leaves a photo of a usual camera as it is", () => {
+    // 12 megapixels, and the 16 of an older phone.
+    expect(exceedsImportLimit(4032, 3024)).toBe(false);
+    expect(exceedsImportLimit(3456, 4608)).toBe(false);
+  });
+
+  it("reduces a photo above the limit, whichever way it is turned", () => {
+    // The 50 megapixels of a recent phone.
+    expect(exceedsImportLimit(8160, 6120)).toBe(true);
+    expect(exceedsImportLimit(6120, 8160)).toBe(true);
+  });
+
+  it("counts the pixels, not the long side", () => {
+    // A panorama far longer than a page is still a small image.
+    expect(exceedsImportLimit(12_000, 1500)).toBe(false);
+    expect(exceedsImportLimit(5000, 4000)).toBe(false);
+    expect(exceedsImportLimit(5000, 4001)).toBe(true);
+    expect(5000 * 4000).toBe(IMPORT_REDUCE_ABOVE_PIXELS);
+  });
+
+  it("leaves a photo of unknown size as it is", () => {
+    expect(exceedsImportLimit(undefined, undefined)).toBe(false);
+    expect(exceedsImportLimit(8160, undefined)).toBe(false);
+    expect(exceedsImportLimit(undefined, 6120)).toBe(false);
+    // What the picker reports for a file whose header it cannot read.
+    expect(exceedsImportLimit(-1, -1)).toBe(false);
+    expect(exceedsImportLimit(0, 0)).toBe(false);
+    expect(exceedsImportLimit(Number.NaN, 6120)).toBe(false);
+  });
+
+  it("keeps a reduced photo large enough for a full page at 300 dpi", () => {
+    // Whatever is reduced comes out with the cap as its long side, which is
+    // under the limit whatever its shape: it is never reduced twice.
+    expect(exceedsImportLimit(IMPORT_LONG_SIDE_PX, IMPORT_LONG_SIDE_PX)).toBe(
+      false
+    );
   });
 });

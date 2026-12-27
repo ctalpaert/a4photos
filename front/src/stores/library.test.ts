@@ -4,6 +4,7 @@ import { watch } from "vue";
 
 import { GRID_STEP_MM, MAX_TRAY_PHOTOS } from "@/editor/constants";
 import { pageSize } from "@/editor/geometry";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import type { AssetSource, PhotoItem, Point } from "@/editor/types";
 import type { PhotoCandidate, PhotoSource } from "@/services/photo-sources";
 
@@ -36,6 +37,7 @@ vi.mock("./assets", async () => {
       height: number;
       name: string;
       source: string;
+      sourceId?: string;
     }
     const entries = shallowReactive(new Map<string, FakeAsset>());
     let count = 0;
@@ -43,7 +45,7 @@ vi.mock("./assets", async () => {
       assets: computed(() => [...entries.values()]),
       async add(
         blob: Blob,
-        meta: { name?: string; source?: string } = {},
+        meta: { name?: string; source?: string; sourceId?: string } = {},
         options: { prime?: boolean } = {}
       ) {
         await Promise.resolve();
@@ -54,7 +56,8 @@ vi.mock("./assets", async () => {
           width: 1600,
           height: 1200,
           name: meta.name ?? "",
-          source: meta.source ?? "device"
+          source: meta.source ?? "device",
+          ...(meta.sourceId !== undefined && { sourceId: meta.sourceId })
         };
         entries.set(asset.id, asset);
         calls.primed.push(options.prime === true);
@@ -283,6 +286,19 @@ describe("place", () => {
     library.place(first);
 
     expect(ui.photoDialogOpen).toBe(false);
+  });
+
+  it("returns null for a page that has as many items as a file may hold", async () => {
+    const [first] = await twoPhotos();
+    for (let count = 0; count < PROJECT_LIMITS.itemsPerPage; count++) {
+      documentStore.addText("x");
+    }
+    expect(library.place(first)).toBeNull();
+    expect(photoItems()).toEqual([]);
+
+    // Another page has room.
+    documentStore.addPage();
+    expect(library.place(first)).not.toBeNull();
   });
 
   it("returns null for an unknown photo and changes nothing", () => {
@@ -515,6 +531,7 @@ describe("importFrom", () => {
       duplicates: 0,
       failed: 0,
       skipped: 0,
+      stopped: 0,
       placedItemId: null
     });
     expect(library.progress).toBeNull();
@@ -571,6 +588,7 @@ describe("importFrom", () => {
       duplicates: 0,
       failed: 0,
       skipped: 0,
+      stopped: 0,
       placedItemId: documentStore.selectedId
     });
     expect(report.placedItemId).not.toBeNull();
@@ -768,6 +786,332 @@ describe("importFrom", () => {
     expect(assets.get(first)).toBeUndefined();
   });
 
+  describe("photos the source names", () => {
+    /** A photo of a source that gives each photo a lasting identifier. */
+    function named(
+      sourceId: string,
+      name: string,
+      loaded: string[] = []
+    ): PhotoCandidate {
+      return {
+        name,
+        sourceId,
+        load() {
+          loaded.push(sourceId);
+          return Promise.resolve(new Blob([name], { type: "image/jpeg" }));
+        }
+      };
+    }
+
+    it("keeps the identifier of a photo with its asset", async () => {
+      await library.importFrom(
+        sourceOf([named("id-1", "a.jpg"), named("id-2", "b.jpg")], "google")
+      );
+      await importPhotos("c.jpg", "d.jpg");
+
+      expect(
+        assets.assets.map(asset => [asset.source, asset.sourceId])
+      ).toEqual([
+        ["google", "id-1"],
+        ["google", "id-2"],
+        ["device", undefined],
+        ["device", undefined]
+      ]);
+    });
+
+    it("knows a photo picked again by its identifier, without fetching it", async () => {
+      await library.importFrom(
+        sourceOf([named("id-1", "a.jpg"), named("id-2", "b.jpg")], "google")
+      );
+      const loaded: string[] = [];
+
+      const report = await library.importFrom(
+        sourceOf(
+          [
+            // Renamed at the source since: still the same photo.
+            named("id-1", "renamed.jpg", loaded),
+            named("id-3", "c.jpg", loaded),
+            named("id-2", "b.jpg", loaded)
+          ],
+          "google"
+        )
+      );
+
+      expect(report).toMatchObject({ added: 1, duplicates: 2, failed: 0 });
+      expect(loaded).toEqual(["id-3"]);
+      expect(library.photos.map(entry => entry.asset.name)).toEqual([
+        "a.jpg",
+        "b.jpg",
+        "c.jpg"
+      ]);
+    });
+
+    it("takes two photos of the same name and size for two photos", async () => {
+      const report = await library.importFrom(
+        sourceOf(
+          [named("id-1", "IMG_0001.jpg"), named("id-2", "IMG_0001.jpg")],
+          "google"
+        )
+      );
+
+      expect(report).toMatchObject({ added: 2, duplicates: 0 });
+      expect(library.photos).toHaveLength(2);
+    });
+
+    it("does not mix the identifiers of one source with another's", async () => {
+      await library.importFrom(
+        sourceOf([named("id-1", "a.jpg"), named("id-2", "b.jpg")], "google")
+      );
+
+      const report = await library.importFrom(
+        sourceOf([named("id-1", "a.jpg"), named("id-2", "b.jpg")], "sample")
+      );
+
+      expect(report).toMatchObject({ added: 2, duplicates: 0 });
+    });
+
+    it("does not take a named photo for an unnamed one of the same file", async () => {
+      await library.importFrom(
+        sourceOf([named("id-1", "a.jpg"), named("id-2", "b.jpg")], "google")
+      );
+
+      // Same source, same name and bytes, but nothing says it is the same.
+      const report = await library.importFrom(
+        sourceOf([photo("a.jpg"), photo("b.jpg")], "google")
+      );
+
+      expect(report).toMatchObject({ added: 2, duplicates: 0 });
+      expect(library.photos).toHaveLength(4);
+    });
+
+    it("places the photo that is there already when it is picked alone", async () => {
+      await library.importFrom(
+        sourceOf([named("id-1", "a.jpg"), named("id-2", "b.jpg")], "google")
+      );
+      const loaded: string[] = [];
+
+      const report = await library.importFrom(
+        sourceOf([named("id-2", "b.jpg", loaded)], "google")
+      );
+
+      expect(report).toMatchObject({ added: 0, duplicates: 1 });
+      expect(report.placedItemId).toBe(documentStore.selectedId);
+      expect(photoItems().map(item => item.assetId)).toEqual([trayIds()[1]]);
+      expect(loaded).toEqual([]);
+    });
+
+    it("shows a hidden photo again when it is picked once more", async () => {
+      await library.importFrom(
+        sourceOf([named("id-1", "a.jpg"), named("id-2", "b.jpg")], "google")
+      );
+      const [first, second] = trayIds();
+      if (first === undefined) throw new Error("the photos were not imported");
+      const itemId = library.place(first);
+      if (itemId === null) throw new Error("the photo was not placed");
+      documentStore.removeItem(itemId);
+      library.remove(first);
+      expect(trayIds()).toEqual([second]);
+
+      const report = await library.importFrom(
+        sourceOf([named("id-1", "a.jpg"), named("id-3", "c.jpg")], "google")
+      );
+
+      expect(report).toMatchObject({ added: 1, duplicates: 1 });
+      expect(trayIds()[0]).toBe(first);
+    });
+  });
+
+  describe("stopImport", () => {
+    interface SlowPhoto extends PhotoCandidate {
+      /** Ends the load, as a download that comes in. */
+      arrive(): void;
+    }
+
+    /**
+     * A photo that takes its time and can be given up, as a download: its
+     * load ends when `arrive` is called, or rejects when the import stops.
+     */
+    function slow(name: string, started: string[]): SlowPhoto {
+      let arrive: () => void = () => undefined;
+      return {
+        name,
+        arrive: () => arrive(),
+        load(signal) {
+          started.push(name);
+          return new Promise<Blob>((resolve, reject) => {
+            arrive = () => resolve(new Blob([name], { type: "image/jpeg" }));
+            signal.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError"))
+            );
+          });
+        }
+      };
+    }
+
+    /** Lets the import run until it waits for something that has not come. */
+    async function settle(): Promise<void> {
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    }
+
+    it("gives up the photo being read, leaves out the others and keeps the ones in", async () => {
+      const started: string[] = [];
+      const candidates = ["a", "b", "c", "d"].map(name => slow(name, started));
+
+      const running = library.importFrom(sourceOf(candidates));
+      await settle();
+      candidates[0]?.arrive();
+      await settle();
+      expect(started).toEqual(["a", "b"]);
+      expect(library.progress).toEqual({ phase: "reading", done: 1, total: 4 });
+
+      library.stopImport();
+      const report = await running;
+
+      expect(report).toEqual({
+        cancelled: false,
+        added: 1,
+        duplicates: 0,
+        failed: 0,
+        skipped: 0,
+        stopped: 3,
+        placedItemId: null
+      });
+      // The photos after the one given up were not even asked for.
+      expect(started).toEqual(["a", "b"]);
+      expect(library.photos.map(entry => entry.asset.name)).toEqual(["a"]);
+      expect(library.progress).toBeNull();
+      expect(library.busy).toBe(false);
+    });
+
+    it("keeps a photo whose reading cannot be given up", async () => {
+      let arrive: () => void = () => undefined;
+      const stubborn: PhotoCandidate = {
+        name: "local.jpg",
+        // As a file of the device: it takes no notice of the signal.
+        load: () =>
+          new Promise<Blob>(resolve => {
+            arrive = () => resolve(new Blob(["local"]));
+          })
+      };
+
+      const running = library.importFrom(
+        sourceOf([stubborn, photo("b.jpg"), photo("c.jpg")])
+      );
+      await settle();
+      library.stopImport();
+      arrive();
+      const report = await running;
+
+      expect(report).toMatchObject({ added: 1, stopped: 2, failed: 0 });
+      expect(library.photos.map(entry => entry.asset.name)).toEqual([
+        "local.jpg"
+      ]);
+    });
+
+    it("places nothing when the single photo is given up", async () => {
+      const started: string[] = [];
+
+      const running = library.importFrom(sourceOf([slow("a", started)]));
+      await settle();
+      library.stopImport();
+      const report = await running;
+
+      expect(report).toMatchObject({ added: 0, stopped: 1, failed: 0 });
+      expect(report.placedItemId).toBeNull();
+      expect(photoItems()).toEqual([]);
+    });
+
+    it("still counts as failed a photo that failed before the stop", async () => {
+      const started: string[] = [];
+      const broken: PhotoCandidate = {
+        name: "gone.jpg",
+        load: () => Promise.reject(new Error("HTTP 404"))
+      };
+      const last = slow("b", started);
+
+      const running = library.importFrom(sourceOf([broken, last, photo("c")]));
+      await settle();
+      library.stopImport();
+      const report = await running;
+
+      expect(report).toMatchObject({ added: 0, failed: 1, stopped: 2 });
+    });
+
+    it("does nothing while the user is still choosing", async () => {
+      let answer: (candidates: PhotoCandidate[]) => void = () => undefined;
+      const source: PhotoSource = {
+        id: "device",
+        pick: () =>
+          new Promise(resolve => {
+            answer = resolve;
+          })
+      };
+
+      const running = library.importFrom(source);
+      library.stopImport();
+      answer([photo("a.jpg"), photo("b.jpg")]);
+      const report = await running;
+
+      expect(report).toMatchObject({ added: 2, stopped: 0 });
+    });
+
+    it("does nothing when no import is running, and does not stop the next one", async () => {
+      library.stopImport();
+      const started: string[] = [];
+      const first = library.importFrom(
+        sourceOf([slow("a", started), slow("b", started)])
+      );
+      await settle();
+      library.stopImport();
+      await first;
+
+      const report = await library.importFrom(
+        sourceOf([photo("c.jpg"), photo("d.jpg")])
+      );
+
+      expect(report).toMatchObject({ added: 2, stopped: 0 });
+    });
+
+    it("hands each photo a signal that tells the stop", async () => {
+      const signals: AbortSignal[] = [];
+      const started: string[] = [];
+      const first: PhotoCandidate = {
+        name: "a.jpg",
+        load(signal) {
+          signals.push(signal);
+          return Promise.resolve(new Blob(["a"]));
+        }
+      };
+      const second = slow("b", started);
+      const spied: PhotoCandidate = {
+        name: second.name,
+        load(signal) {
+          signals.push(signal);
+          return second.load(signal);
+        }
+      };
+
+      const running = library.importFrom(sourceOf([first, spied]));
+      await settle();
+      expect(signals.map(signal => signal.aborted)).toEqual([false, false]);
+      library.stopImport();
+      await running;
+
+      expect(signals.map(signal => signal.aborted)).toEqual([true, true]);
+    });
+  });
+
+  it("tells how many photos the tray can still take", async () => {
+    expect(library.freeSlots).toBe(MAX_TRAY_PHOTOS);
+
+    const [first] = await importPhotos("a.jpg", "b.jpg", "c.jpg");
+    expect(library.freeSlots).toBe(MAX_TRAY_PHOTOS - 3);
+
+    if (first === undefined) throw new Error("the photos were not imported");
+    library.remove(first);
+    expect(library.freeSlots).toBe(MAX_TRAY_PHOTOS - 2);
+  });
+
   it("skips the photos beyond the limit of the tray", async () => {
     const names = Array.from(
       { length: MAX_TRAY_PHOTOS - 2 },
@@ -789,6 +1133,7 @@ describe("importFrom", () => {
 
     expect(report).toMatchObject({ added: 2, skipped: 2, failed: 0 });
     expect(library.photos).toHaveLength(MAX_TRAY_PHOTOS);
+    expect(library.freeSlots).toBe(0);
     // The surplus is not even read.
     expect(loaded).toEqual(["w", "x"]);
 
@@ -812,9 +1157,9 @@ describe("importFrom", () => {
     function tracked(loaded: string[], candidate: PhotoCandidate) {
       return {
         name: candidate.name,
-        load() {
+        load(signal: AbortSignal) {
           loaded.push(candidate.name);
-          return candidate.load();
+          return candidate.load(signal);
         }
       };
     }
@@ -940,9 +1285,9 @@ describe("importFrom", () => {
     function readDuringUndo(candidate: PhotoCandidate): PhotoCandidate {
       return {
         name: candidate.name,
-        load() {
+        load(signal: AbortSignal) {
           documentStore.undo();
-          return candidate.load();
+          return candidate.load(signal);
         }
       };
     }
@@ -985,5 +1330,87 @@ describe("importFrom", () => {
 
       expect(report).toMatchObject({ added: 0, duplicates: 1, skipped: 1 });
     });
+  });
+});
+
+describe("reset and hiddenIds", () => {
+  it("lists the removed photos that are kept for undo", async () => {
+    const [first] = await twoPhotos();
+    const itemId = library.place(first);
+    if (itemId === null) throw new Error("the photo was not placed");
+    expect(library.hiddenIds).toEqual([]);
+    documentStore.removeItem(itemId);
+    library.remove(first);
+
+    expect(library.hiddenIds).toEqual([first]);
+    documentStore.undo();
+    expect(library.hiddenIds).toEqual([]);
+  });
+
+  it("replaces the set of removed photos", async () => {
+    const [first, second] = await twoPhotos();
+    const itemId = library.place(first);
+    if (itemId === null) throw new Error("the photo was not placed");
+    documentStore.removeItem(itemId);
+    library.remove(first);
+
+    library.reset([second]);
+    expect(library.hiddenIds).toEqual([second]);
+    expect(trayIds()).toEqual([first]);
+
+    library.reset();
+    expect(library.hiddenIds).toEqual([]);
+    expect(trayIds()).toEqual([first, second]);
+    // Nothing was freed: the assets are not the library's to replace.
+    expect(calls.removed).toEqual([]);
+  });
+});
+
+describe("lock", () => {
+  it("is busy and lets no import start", async () => {
+    let asked = false;
+    const source: PhotoSource = {
+      id: "device",
+      pick() {
+        asked = true;
+        return Promise.resolve([photo("late.jpg")]);
+      }
+    };
+    library.lock();
+
+    expect(library.busy).toBe(true);
+    expect(library.progress).toBeNull();
+    const report = await library.importFrom(source);
+    expect(report).toMatchObject({ cancelled: true, added: 0 });
+    expect(asked).toBe(false);
+    expect(library.photos).toEqual([]);
+
+    library.unlock();
+    expect(library.busy).toBe(false);
+    expect((await library.importFrom(source)).added).toBe(1);
+  });
+
+  it("stays busy after an unlock while an import is running", async () => {
+    let release = (): void => undefined;
+    const importing = library.importFrom({
+      id: "device",
+      pick: () =>
+        new Promise(resolve => {
+          release = () => resolve(null);
+        })
+    });
+    library.lock();
+    library.unlock();
+    expect(library.busy).toBe(true);
+    release();
+    await importing;
+    expect(library.busy).toBe(false);
+  });
+
+  it("leaves the tray and the placing of its photos alone", async () => {
+    const [first] = await twoPhotos();
+    library.lock();
+    expect(library.place(first)).not.toBeNull();
+    expect(trayIds()).toHaveLength(2);
   });
 });

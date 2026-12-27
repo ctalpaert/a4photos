@@ -82,18 +82,99 @@ describe("messages", () => {
     );
   });
 
+  it("names the limit that was reached", () => {
+    const english = translator("en-US");
+    const french = translator("fr");
+    expect(english("editor.limits.pages", { max: 200 })).toBe(
+      "A document can have up to 200 pages."
+    );
+    expect(french("editor.limits.items", { max: 500 })).toBe(
+      "Cette page est pleine (500 éléments). Supprimez-en ou utilisez une autre page."
+    );
+    // The number comes formatted for the language: see TextEditor.
+    expect(
+      english("editor.limits.text", {
+        max: new Intl.NumberFormat("en-US").format(20_000)
+      })
+    ).toBe("This text has reached its maximum length (20,000 characters).");
+    expect(
+      french("editor.limits.text", {
+        max: new Intl.NumberFormat("fr").format(20_000)
+      })
+    ).toBe("Ce texte a atteint sa longueur maximale (20\u202f000 caractères).");
+  });
+
   it("picks the plural form from the count", () => {
     const english = translator("en-US");
     expect(english("photos.import.added", 1)).toBe("1 photo added");
     expect(english("photos.import.added", 3)).toBe("3 photos added");
+    expect(english("photos.import.duplicates", 1)).toBe(
+      "1 photo was already there"
+    );
 
     const french = translator("fr");
     expect(french("photos.import.added", 1)).toBe("1 photo ajoutée");
     expect(french("photos.import.added", 3)).toBe("3 photos ajoutées");
     expect(french("photos.import.skipped", { max: 100 }, 2)).toBe(
-      "Le bac est plein (100 photos) : 2 photos laissées de côté"
+      "Votre liste de photos est pleine (100 photos)\u00a0: 2 photos non ajoutées"
     );
     expect(french("photos.tile.used", 1)).toBe("Utilisée 1 fois");
     expect(french("photos.tile.used", 4)).toBe("Utilisée 4 fois");
+    expect(french("photos.import.stopped", 1)).toBe(
+      "Ajout arrêté\u00a0: 1 photo non ajoutée"
+    );
+    expect(french("photos.google.ignored", 2)).toBe(
+      "2 éléments ne sont pas des photos et n’ont pas été ajoutés"
+    );
+    expect(french("photos.google.failed", 1)).toBe(
+      "1 photo n’a pas pu être téléchargée"
+    );
+  });
+
+  // Google's rules for the Photos APIs: the control that opens Google Photos
+  // says what it does, and names the product in full.
+  it("labels the Google Photos button with a verb and the full product name", () => {
+    expect(translator("en-US")("photos.sources.google")).toBe(
+      "Add from Google Photos"
+    );
+    expect(translator("fr")("photos.sources.google")).toBe(
+      "Ajouter depuis Google Photos"
+    );
+  });
+});
+
+describe("typography", () => {
+  const NBSP = "\u00a0";
+
+  it.each(LOCALES)(
+    "%s has curved apostrophes, curved quotes and a real ellipsis",
+    locale => {
+      for (const [key, message] of flatten(messages[locale])) {
+        expect(message, key).not.toContain("'");
+        expect(message, key).not.toContain("...");
+        // English quotes are “ ”, French ones « ».
+        expect(message, key).not.toContain('"');
+      }
+    }
+  );
+
+  it("en-US has no French quotes, and fr no English ones", () => {
+    for (const [key, message] of flatten(messages["en-US"])) {
+      expect(message, key).not.toMatch(/[«»]/);
+    }
+    for (const [key, message] of flatten(messages.fr)) {
+      expect(message, key).not.toMatch(/[“”]/);
+    }
+  });
+
+  it("fr puts a non-breaking space (U+00A0) before ? ! : ; % » and after «", () => {
+    for (const [key, message] of flatten(messages.fr)) {
+      for (const match of message.matchAll(/[?!:;%»]/g)) {
+        expect(message[match.index - 1], `${key}: ${match[0]}`).toBe(NBSP);
+      }
+      for (const match of message.matchAll(/«/g)) {
+        expect(message[match.index + 1], `${key}: «`).toBe(NBSP);
+      }
+    }
   });
 });

@@ -9,7 +9,7 @@ import "@fontsource/noto-serif/700-italic.css";
 import "@fontsource/caveat/400.css";
 import "@fontsource/caveat/700.css";
 
-import type { FontFamily } from "./types";
+import type { FontFamily, TextItem } from "./types";
 
 export interface FontFamilyOption {
   value: FontFamily;
@@ -47,4 +47,26 @@ export function ensureFontsLoaded(): Promise<void> {
     // still start, so failures are not propagated.
   ).then(() => undefined);
   return loading;
+}
+
+/** CSS font shorthand of the face a text item is drawn with, at a nominal size. */
+export function fontSpec(
+  item: Pick<TextItem, "fontFamily" | "bold" | "italic">
+): string {
+  return `${item.italic ? "italic" : "normal"} ${item.bold ? 700 : 400} 16px "${item.fontFamily}"`;
+}
+
+/**
+ * Resolves once the faces this text needs are usable, including the
+ * unicode-range subsets for its own characters: a font ships as one file per
+ * script, and ensureFontsLoaded only brings the one that covers Latin. The
+ * editor lays a text out again when another file arrives; a page rendered
+ * off screen is drawn once, so it has to wait for them. Never rejects: a
+ * face that cannot be loaded falls back to a system font.
+ */
+export async function loadFontsFor(
+  item: Pick<TextItem, "fontFamily" | "bold" | "italic" | "text">
+): Promise<void> {
+  await ensureFontsLoaded();
+  await document.fonts.load(fontSpec(item), item.text).catch(() => []);
 }

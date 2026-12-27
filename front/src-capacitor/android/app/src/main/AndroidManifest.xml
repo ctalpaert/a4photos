@@ -10,16 +10,49 @@
         android:theme="@style/AppTheme">
 
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|layoutDirection|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
             android:exported="true">
 
+            <!--
+              The narrowest layout of the toolbar needs 294 px: a free-form window on a
+              Chromebook must not get narrower.
+            -->
+            <layout android:minWidth="320dp" android:minHeight="360dp" />
+
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+              Documents of the app (.a4p) opened from Files, Drive or a mail. No provider
+              knows a type for that extension: they are announced as plain binary files.
+              The app shows up for other files of that type too, and says so when one is
+              not a document. ZIP is left out on purpose: the app would be offered for
+              every archive.
+            -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <!-- Providers that give the name in the address, whatever type they announce: ChromeOS Files does. -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.a4p" />
+                <data android:pathPattern=".*\\..*\\.a4p" />
+                <data android:pathPattern=".*\\..*\\..*\\.a4p" />
             </intent-filter>
 
         </activity>

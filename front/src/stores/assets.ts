@@ -6,6 +6,7 @@ import {
   DISPLAY_SPARE_BYTES
 } from "@/editor/constants";
 import { createId } from "@/editor/id";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import {
   bitmapBytes,
   decodeFull,
@@ -14,6 +15,8 @@ import {
   scaleBitmap,
   thumbnailSize
 } from "@/editor/image-renditions";
+import { decodePhotoRegion } from "@/editor/export/photo-decode";
+import type { PhotoDecodePlan } from "@/editor/export/photo-decode";
 import type { Asset, AssetSource } from "@/editor/types";
 
 interface Entry {
@@ -28,6 +31,14 @@ interface Entry {
   abandoned: boolean;
   /** Rank of the last use of the display bitmap: the highest is the latest. */
   usedAt: number;
+}
+
+/** A decoded image that is not registered yet: see `prepare`. */
+export interface PreparedAsset {
+  readonly asset: Asset;
+  readonly thumbnail: Blob;
+  /** The display bitmap, when it was asked for. */
+  readonly display: ImageBitmap | null;
 }
 
 /** The display bitmap of a full decode: `full` itself when it is small enough. */
@@ -68,15 +79,26 @@ export const useAssetStore = defineStore("assets", () => {
   }
 
   /**
-   * Registers an image. Its one full decode gives the pixel size, the
+   * Decodes an image, in turn with the others, and registers nothing: what
+   * a document being opened is made of is only registered once all of it
+   * could be decoded. The one full decode gives the pixel size, the
    * thumbnail and, with `prime`, the display bitmap: for a photo that goes
    * onto the page at once, which would otherwise be decoded a second time.
+   * `id` keeps the id of a saved asset. Rejects when the image cannot be
+   * decoded.
+   *
+   * What comes back is registered with replaceAll, or given to discard.
    */
-  async function add(
+  async function prepare(
     blob: Blob,
-    meta: { name?: string; source?: AssetSource } = {},
+    meta: {
+      id?: string;
+      name?: string;
+      source?: AssetSource;
+      sourceId?: string;
+    } = {},
     options: { prime?: boolean } = {}
-  ): Promise<Asset> {
+  ): Promise<PreparedAsset> {
     const decoded = await decodeInTurn(async () => {
       const full = await decodeFull(blob);
       let primed: ImageBitmap | null = null;
@@ -91,21 +113,54 @@ export const useAssetStore = defineStore("assets", () => {
       }
     });
     const asset: Asset = {
-      id: createId(),
+      id: meta.id ?? createId(),
       blob,
       ...decoded.size,
-      name: meta.name ?? "",
-      source: meta.source ?? "device"
+      // No longer than a file may hold, or the document could not be saved.
+      name: (meta.name ?? "").slice(0, PROJECT_LIMITS.nameLength),
+      source: meta.source ?? "device",
+      ...(meta.sourceId !== undefined && { sourceId: meta.sourceId })
     };
+    return { asset, thumbnail: decoded.thumbnail, display: decoded.display };
+  }
+
+  function register(prepared: PreparedAsset): Asset {
+    const { asset } = prepared;
     entries.set(asset.id, {
       asset,
-      thumbnailUrl: URL.createObjectURL(decoded.thumbnail),
-      display: decoded.display,
+      thumbnailUrl: URL.createObjectURL(prepared.thumbnail),
+      display: prepared.display,
       pending: null,
       abandoned: false,
       usedAt: ++uses
     });
     return asset;
+  }
+
+  /** Registers an image: see prepare for what its decode gives. */
+  async function add(
+    blob: Blob,
+    meta: { name?: string; source?: AssetSource; sourceId?: string } = {},
+    options: { prime?: boolean } = {}
+  ): Promise<Asset> {
+    // The id is not the caller's to choose here: an import never replaces.
+    const { name, source, sourceId } = meta;
+    return register(
+      await prepare(
+        blob,
+        {
+          ...(name !== undefined && { name }),
+          ...(source !== undefined && { source }),
+          ...(sourceId !== undefined && { sourceId })
+        },
+        options
+      )
+    );
+  }
+
+  /** Closes what a prepared asset holds, when it will not be registered. */
+  function discard(prepared: PreparedAsset): void {
+    prepared.display?.close();
   }
 
   function get(id: string): Asset | undefined {
@@ -169,6 +224,23 @@ export const useAssetStore = defineStore("assets", () => {
   }
 
   /**
+   * A part of the original of an asset, for a page that is exported: see
+   * PhotoDecodePlan. It is decoded in turn with the other full decodes (a
+   * display bitmap the canvas asks for again must not be decoded beside
+   * it), and it is not kept: the caller closes it. Rejects for an unknown
+   * asset and when the original cannot be decoded.
+   */
+  function exportBitmap(
+    id: string,
+    plan: PhotoDecodePlan
+  ): Promise<ImageBitmap> {
+    const entry = entries.get(id);
+    if (!entry) return Promise.reject(new Error(`unknown asset: ${id}`));
+    const { asset } = entry;
+    return decodeInTurn(() => decodePhotoRegion(asset.blob, asset, plan));
+  }
+
+  /**
    * Gives up the decode of a display bitmap that is waiting for its turn:
    * the requests made for it are rejected without decoding anything, unless
    * display() asks for it again first. A decode that has already started
@@ -220,15 +292,37 @@ export const useAssetStore = defineStore("assets", () => {
     entries.delete(id);
   }
 
+  /**
+   * Removes every asset, then registers the given ones in order: another
+   * document takes the place of the one that was open. Whoever draws a
+   * bitmap must have let go of it before (see use-canvas-images).
+   */
+  function replaceAll(prepared: readonly PreparedAsset[]): void {
+    for (const entry of entries.values()) {
+      closeDisplay(entry);
+      URL.revokeObjectURL(entry.thumbnailUrl);
+      // A decode that waits for its turn is not made; one on its way finds
+      // its entry gone, even if an asset of the same id took its place (the
+      // same file opened again), and closes its bitmap.
+      entry.abandoned = true;
+    }
+    entries.clear();
+    for (const one of prepared) register(one);
+  }
+
   return {
     assets,
     add,
     get,
     thumbnailUrl,
     display,
+    exportBitmap,
     abandonDisplay,
     trimDisplay,
     releaseDisplay,
-    remove
+    remove,
+    prepare,
+    discard,
+    replaceAll
   };
 });

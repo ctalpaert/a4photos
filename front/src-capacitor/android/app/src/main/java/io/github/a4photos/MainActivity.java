@@ -9,8 +9,10 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // Must run before super.onCreate(): the bridge is built from the plugins registered so far.
+        registerPlugin(DeviceKindPlugin.class);
         registerPlugin(GoogleAuthorizePlugin.class);
         registerPlugin(ImageConvertPlugin.class);
+        registerPlugin(ProjectFilePlugin.class);
         super.onCreate(savedInstanceState);
 
         // Without a usable WebView (disabled, or being updated) BridgeActivity shows its

@@ -1,6 +1,7 @@
 import Konva from "konva";
 
-import type { Point } from "../../types";
+import type { Point, Rect } from "../../types";
+import { measureFakeText } from "./fake-canvas";
 
 /** A 2D transform as the canvas API writes it: a, b, c, d, e, f. */
 type Matrix = readonly [number, number, number, number, number, number];
@@ -9,15 +10,22 @@ const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 
 /** What one drawing call put on a canvas. */
 export interface Drawing {
-  call: "rect" | "fillRect" | "drawImage";
+  call: "rect" | "fillRect" | "drawImage" | "fillText";
   /**
    * Where it went, in pixels of the canvas, its transform applied: the four
-   * corners of a rectangle, clockwise from its origin, or the corner an
-   * image was drawn from.
+   * corners of a rectangle, clockwise from its origin; the corner an image
+   * was drawn from, or the four corners of the rectangle it was fitted to
+   * when it was given one; the origin of a text.
    */
   points: Point[];
   /** The canvas that was drawn, for an image. */
   source?: RecordingCanvas;
+  /** The part of the image that was drawn, in its pixels, when one was given. */
+  sourceRect?: Rect;
+  /** A text as it was drawn, with the font and the colour set at that time. */
+  text?: string;
+  font?: string;
+  fillStyle?: string;
 }
 
 /** A canvas that draws nothing and remembers where it was asked to draw. */
@@ -56,12 +64,16 @@ export function createRecordingCanvas(): RecordingCanvas {
   let width = 0;
   let height = 0;
   let drawings: Drawing[] = [];
+  let filled = false;
+  // What is set on the context: the font, the fill style...
+  const state: Record<string | symbol, unknown> = {};
 
   // As in a browser: a canvas given a size is a new, blank one.
   function reset(): void {
     matrix = IDENTITY;
     saved = [];
     drawings = [];
+    filled = false;
   }
 
   function corners(x: number, y: number, w: number, h: number): Point[] {
@@ -74,10 +86,17 @@ export function createRecordingCanvas(): RecordingCanvas {
   }
 
   const methods: Record<string, unknown> = {
-    // Konva reads pixels back and measures text when it starts; neither
-    // matters to where things are drawn.
-    getImageData: () => ({ data: new Uint8ClampedArray(400) }),
-    measureText: () => ({ width: 0 }),
+    // Konva reads pixels back when it starts, from canvases it only writes
+    // a text on: those stay clear. A canvas something was filled on reads
+    // as opaque white, the colour of a page.
+    getImageData: () => ({
+      data: new Uint8ClampedArray(400).fill(filled ? 255 : 0)
+    }),
+    // Every character has the same width, so that line breaks can be told.
+    measureText: (text: string) => measureFakeText(state.font, text),
+    fill() {
+      filled = true;
+    },
     save: () => saved.push(matrix),
     restore() {
       matrix = saved.pop() ?? matrix;
@@ -98,30 +117,48 @@ export function createRecordingCanvas(): RecordingCanvas {
       drawings.push({ call: "rect", points: corners(x, y, w, h) });
     },
     fillRect(x: number, y: number, w: number, h: number) {
+      filled = true;
       drawings.push({ call: "fillRect", points: corners(x, y, w, h) });
     },
-    drawImage(source: RecordingCanvas, x: number, y: number) {
+    // (image, x, y) or (image, sx, sy, sw, sh, x, y, w, h), as Konva calls it.
+    drawImage(source: RecordingCanvas, ...area: number[]) {
+      const [a = 0, b = 0, c = 0, d = 0, x, y, w, h] = area;
+      if (x === undefined || y === undefined) {
+        drawings.push({
+          call: "drawImage",
+          points: [transformPoint(matrix, a, b)],
+          source
+        });
+        return;
+      }
       drawings.push({
         call: "drawImage",
+        points: corners(x, y, w ?? 0, h ?? 0),
+        source,
+        sourceRect: { x: a, y: b, width: c, height: d }
+      });
+    },
+    fillText(text: string, x: number, y: number) {
+      drawings.push({
+        call: "fillText",
         points: [transformPoint(matrix, x, y)],
-        source
+        text,
+        font: String(state.font),
+        fillStyle: String(state.fillStyle)
       });
     }
   };
 
-  const context = new Proxy<Record<string | symbol, unknown>>(
-    {},
-    {
-      get(state, property) {
-        if (typeof property === "string" && property in methods) {
-          return methods[property];
-        }
-        if (property in state) return state[property];
-        // Every other call is accepted and does nothing.
-        return () => undefined;
+  const context = new Proxy(state, {
+    get(target, property) {
+      if (typeof property === "string" && property in methods) {
+        return methods[property];
       }
+      if (property in target) return target[property];
+      // Every other call is accepted and does nothing.
+      return () => undefined;
     }
-  );
+  });
 
   return {
     get width() {

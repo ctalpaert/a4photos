@@ -85,4 +85,10 @@ export interface Asset {
   /** File name at the source, shown to the user; may be empty. */
   name: string;
   source: AssetSource;
+  /**
+   * Identifier of the photo at its source, where the source has one that
+   * lasts (a Google Photos media item): the same photo picked again is
+   * known by it.
+   */
+  sourceId?: string;
 }

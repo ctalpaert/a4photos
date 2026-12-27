@@ -20,7 +20,7 @@
         :color="action.pressed ? 'primary' : undefined"
         :class="{ 'editor-btn--active': action.pressed }"
         :disable="action.disable"
-        :aria-label="action.label"
+        :aria-label="described(action)"
         :aria-pressed="action.pressed ?? undefined"
         :aria-busy="action.busy || undefined"
         @click="action.run"
@@ -33,7 +33,16 @@
         <q-badge v-if="action.busy" floating rounded color="primary">
           <q-spinner size="10px" />
         </q-badge>
-        <q-tooltip>{{ action.label }}</q-tooltip>
+        <!-- A dot; what it means is in the label and the tooltip. -->
+        <q-badge
+          v-else-if="action.attention"
+          class="editor-toolbar__dot"
+          floating
+          rounded
+          color="primary"
+          aria-hidden="true"
+        />
+        <q-tooltip>{{ described(action) }}</q-tooltip>
       </q-btn>
     </template>
 
@@ -46,9 +55,22 @@
       flat
       round
       icon="more_vert"
-      :aria-label="t('editor.toolbar.more')"
+      :aria-label="moreLabel"
+      :aria-busy="menuBusy || undefined"
     >
-      <q-tooltip>{{ t("editor.toolbar.more") }}</q-tooltip>
+      <!-- What Save shows in the bar, where Save is in the menu. -->
+      <q-badge v-if="menuBusy" floating rounded color="primary">
+        <q-spinner size="10px" />
+      </q-badge>
+      <q-badge
+        v-else-if="menuAttention"
+        class="editor-toolbar__dot"
+        floating
+        rounded
+        color="primary"
+        aria-hidden="true"
+      />
+      <q-tooltip>{{ moreLabel }}</q-tooltip>
       <!--
         no-refocus: see releasePointerFocus. The role is on the menu itself:
         the canvas leaves the keys typed in a menu to that menu.
@@ -77,7 +99,12 @@
               <q-item-section avatar>
                 <q-icon :name="action.icon" />
               </q-item-section>
-              <q-item-section>{{ action.label }}</q-item-section>
+              <q-item-section>
+                <q-item-label>{{ action.label }}</q-item-label>
+                <q-item-label v-if="action.attention" caption>{{
+                  t("editor.project.unsavedChanges")
+                }}</q-item-label>
+              </q-item-section>
             </q-item>
           </template>
         </q-list>
@@ -110,4 +137,39 @@ function resolve(groups: ToolbarActionKey[][]): ToolbarAction[][] {
 
 const barGroups = computed(() => resolve(plan.value.bar));
 const menuGroups = computed(() => resolve(plan.value.menu));
+
+/** The label of an action, with what its dot stands for. */
+function described(action: ToolbarAction): string {
+  return action.attention
+    ? `${action.label} – ${t("editor.project.unsavedChanges")}`
+    : action.label;
+}
+
+// The photos button is always in the bar: only the document actions of the
+// menu can be busy or have something waiting.
+const menuBusy = computed(() =>
+  menuGroups.value.flat().some(action => action.busy)
+);
+const menuAttention = computed(() =>
+  menuGroups.value.flat().some(action => action.attention)
+);
+const moreLabel = computed(() =>
+  menuAttention.value
+    ? `${t("editor.toolbar.more")} – ${t("editor.project.unsavedChanges")}`
+    : t("editor.toolbar.more")
+);
 </script>
+
+<style scoped lang="scss">
+// An empty badge is a pill: made a dot, small enough not to hide the icon.
+// On the corner of the icon, inside the round button: the offsets of a
+// floating badge are those of a pill that overhangs a square button, and
+// leave the dot at the top edge of the bar, away from its button.
+.editor-toolbar__dot {
+  top: 6px;
+  right: 6px;
+  min-width: 10px;
+  min-height: 10px;
+  padding: 0;
+}
+</style>

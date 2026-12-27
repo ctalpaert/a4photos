@@ -3,16 +3,26 @@ import Konva from "konva";
 /** Width of every character, as a share of the font size. */
 export const FAKE_CHARACTER_WIDTH_EM = 0.5;
 
+/** What measuring a text gives when every character has the same width. */
+export function measureFakeText(
+  font: unknown,
+  text: string
+): {
+  width: number;
+  fontBoundingBoxAscent: number;
+  fontBoundingBoxDescent: number;
+} {
+  const size = Number(/([\d.]+)px/.exec(String(font))?.[1] ?? 10);
+  return {
+    width: text.length * size * FAKE_CHARACTER_WIDTH_EM,
+    fontBoundingBoxAscent: size * 0.8,
+    fontBoundingBoxDescent: size * 0.2
+  };
+}
+
 function createContext(): CanvasRenderingContext2D {
   const state: Record<string | symbol, unknown> = { font: "10px sans-serif" };
-  const measureText = (text: string) => {
-    const size = Number(/([\d.]+)px/.exec(String(state.font))?.[1] ?? 10);
-    return {
-      width: text.length * size * FAKE_CHARACTER_WIDTH_EM,
-      fontBoundingBoxAscent: size * 0.8,
-      fontBoundingBoxDescent: size * 0.2
-    };
-  };
+  const measureText = (text: string) => measureFakeText(state.font, text);
   const getImageData = () => ({ data: new Uint8ClampedArray(400) });
   return new Proxy(state, {
     get(target, property) {

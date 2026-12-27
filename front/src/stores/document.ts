@@ -22,6 +22,7 @@ import {
   ptToMm
 } from "@/editor/geometry";
 import { createId } from "@/editor/id";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import type {
   Item,
   ItemPatch,
@@ -94,6 +95,26 @@ export const useDocumentStore = defineStore("document", () => {
   /** State at the last undo step; transient changes make the pages differ from it. */
   let committed = snapshot();
 
+  /**
+   * Bumped when the committed state changes because of the user: a step
+   * recorded, undo, redo, a project loaded. Transient and derived changes,
+   * the selection and the page shown leave it alone: it tells the autosave
+   * that there is something new to write.
+   */
+  const revision = ref(0);
+  /**
+   * The committed pages as they were at the last save or load, as JSON; null
+   * when they are not known to be in any file.
+   */
+  let baseline: string | null = committed.pages;
+  const changed = ref(false);
+  /** The committed pages differ from those at the last markSaved() or loadProject(). */
+  const modified = computed(() => changed.value);
+
+  function refreshModified(): void {
+    changed.value = committed.pages !== baseline;
+  }
+
   const currentPage = computed<Page>(() => {
     const page = pages.value[currentPageIndex.value];
     if (!page) throw new Error("the document has no current page");
@@ -103,8 +124,18 @@ export const useDocumentStore = defineStore("document", () => {
     () => findItem(selectedId.value) ?? null
   );
   const pageCount = computed(() => pages.value.length);
+  /** Nothing is on any page: what a newcomer, or a new document, starts from. */
+  const isEmpty = computed(() =>
+    pages.value.every(page => page.items.length === 0)
+  );
   const canUndo = computed(() => past.value.length > 0);
   const canRedo = computed(() => future.value.length > 0);
+  // The document never grows past what a file may hold: a save would be
+  // refused, and the work could not be given a file at all.
+  const canAddPage = computed(() => pages.value.length < PROJECT_LIMITS.pages);
+  const canAddItem = computed(
+    () => currentPage.value.items.length < PROJECT_LIMITS.itemsPerPage
+  );
 
   function snapshot(): Snapshot {
     return {
@@ -131,6 +162,8 @@ export const useDocumentStore = defineStore("document", () => {
     ].slice(-HISTORY_LIMIT);
     future.value = [];
     committed = current;
+    revision.value++;
+    refreshModified();
   }
 
   function commit(): void {
@@ -177,6 +210,8 @@ export const useDocumentStore = defineStore("document", () => {
     });
     committed = target;
     if (!selectedItem.value) selectedId.value = null;
+    revision.value++;
+    refreshModified();
   }
 
   // Undo and redo go from step to step. Changes that were never committed (a
@@ -203,12 +238,14 @@ export const useDocumentStore = defineStore("document", () => {
 
   /**
    * Adds an empty page and shows it: after the last page, or at the given
-   * index, brought back into the document when it is outside.
+   * index, brought back into the document when it is outside. Nothing is
+   * added to a document that has as many pages as a file may hold.
    */
   function addPage(
     orientation: Orientation = DEFAULT_ORIENTATION,
     index: number = pages.value.length
   ): void {
+    if (!canAddPage.value) return;
     const pageIndexBefore = currentPageIndex.value;
     const position = Math.min(Math.max(index, 0), pages.value.length);
     pages.value.splice(position, 0, createPage(orientation));
@@ -252,7 +289,12 @@ export const useDocumentStore = defineStore("document", () => {
     commit();
   }
 
+  /**
+   * Throws for a page that has as many items as a file may hold: whoever
+   * adds one looks at `canAddItem` first, and says so to the user.
+   */
   function addItem(item: Item): string {
+    if (!canAddItem.value) throw new Error("the page is full");
     currentPage.value.items.push(item);
     selectedId.value = item.id;
     commit();
@@ -263,7 +305,7 @@ export const useDocumentStore = defineStore("document", () => {
    * Adds a photo to the page shown: where the next free place is, or, for a
    * photo dropped on the page, with its centre as close to the given point
    * as a dragged item could be left (on the page, edges on the grid when it
-   * snaps).
+   * snaps). Not for a page that is full: see canAddItem.
    */
   function addPhoto(
     assetId: string,
@@ -296,6 +338,7 @@ export const useDocumentStore = defineStore("document", () => {
     });
   }
 
+  /** Not for a page that is full: see canAddItem. */
   function addText(defaultText: string): string {
     const size: Size = {
       width: DEFAULT_TEXT_WIDTH_MM,
@@ -336,10 +379,18 @@ export const useDocumentStore = defineStore("document", () => {
     const settled =
       options.derived === true && snapshot().pages === committed.pages;
     Object.assign(item, patch, { id: item.id, type: item.type });
+    if (item.type === "text" && item.text.length > PROJECT_LIMITS.textLength) {
+      item.text = item.text.slice(0, PROJECT_LIMITS.textLength);
+    }
     item.rotation = normaliseRotation(item.rotation);
     if (settled) {
+      // The saved state follows as well: the height of a text measured after
+      // a document was opened is not a change the user made to it.
+      const saved = baseline === committed.pages;
       // The page of the step is kept: it is where undo and redo come back to.
       committed = { ...committed, pages: JSON.stringify(pages.value) };
+      if (saved) baseline = committed.pages;
+      refreshModified();
     } else if (!options.transient && !options.derived) {
       commit();
     }
@@ -397,18 +448,56 @@ export const useDocumentStore = defineStore("document", () => {
     return { version: 1, pages: clonePages(pages.value) };
   }
 
-  function loadProject(project: Project): void {
+  /**
+   * Replaces the document and forgets the history.
+   *
+   * @param options.pageIndex page shown, brought back into the document
+   *   when it is outside; the first one by default
+   * @param options.modified the pages are not those of any file (a restored
+   *   work in progress): the document stays modified until markSaved()
+   */
+  function loadProject(
+    project: Project,
+    options: { pageIndex?: number; modified?: boolean } = {}
+  ): void {
     const loaded =
       project.pages.length > 0
         ? clonePages(project.pages)
         : [createPage(DEFAULT_ORIENTATION)];
-    showAfter(loaded.length, 0, () => {
+    const wanted = options.pageIndex ?? 0;
+    const index = Number.isFinite(wanted)
+      ? Math.min(Math.max(Math.trunc(wanted), 0), loaded.length - 1)
+      : 0;
+    showAfter(loaded.length, index, () => {
       pages.value = loaded;
     });
     selectedId.value = null;
     past.value = [];
     future.value = [];
     committed = snapshot();
+    baseline = options.modified === true ? null : committed.pages;
+    revision.value++;
+    refreshModified();
+  }
+
+  /**
+   * The document is now in a file. Without an argument the file holds the
+   * committed pages; `saved` names the pages that were written when the
+   * document has changed since (a save takes time).
+   */
+  function markSaved(saved?: readonly Page[]): void {
+    baseline = saved ? JSON.stringify(saved) : committed.pages;
+    refreshModified();
+  }
+
+  /**
+   * The file the document was in may no longer hold it (a save that failed
+   * while it was written over): the document is modified until the next
+   * markSaved(), whatever its pages are.
+   */
+  function markUnsaved(): void {
+    baseline = null;
+    refreshModified();
   }
 
   return {
@@ -418,8 +507,11 @@ export const useDocumentStore = defineStore("document", () => {
     selectedId,
     selectedItem,
     pageCount,
+    isEmpty,
     canUndo,
     canRedo,
+    canAddPage,
+    canAddItem,
     addPage,
     removePage,
     goToPage,
@@ -437,6 +529,10 @@ export const useDocumentStore = defineStore("document", () => {
     redo,
     referencesAsset,
     toProject,
-    loadProject
+    loadProject,
+    revision,
+    modified,
+    markSaved,
+    markUnsaved
   };
 });

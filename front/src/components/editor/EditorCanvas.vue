@@ -6,7 +6,7 @@
   Everything inside the three root groups is in page millimetres: the groups
   carry the viewport transform. The layers are, bottom to top: page and grid,
   content, then margin guide and overlay (crop UI, selection handles). Only
-  the content group is ever exported (see renderPage).
+  the content group is ever exported (see src/editor/export/page-render.ts).
 -->
 <template>
   <div
@@ -132,7 +132,6 @@ import {
   NUDGE_MM,
   PAGE_BORDER_COLOR,
   PAGE_COLOR,
-  PHOTO_PLACEHOLDER_COLOR,
   REVEAL_MARGIN_PX,
   ROTATE_HANDLE_OFFSET_PX,
   ROTATION_SNAP_TOLERANCE_DEG,
@@ -143,6 +142,12 @@ import {
 import { cropPatch, itemCropRect, sameRect } from "@/editor/canvas/crop-rect";
 import { drawGridDots } from "@/editor/canvas/grid";
 import { stopItemGestures } from "@/editor/canvas/item-gesture";
+import {
+  contentClipConfig,
+  photoNodeConfig,
+  settledTextFrame,
+  textNodeConfig
+} from "@/editor/canvas/item-nodes";
 import {
   bakePhotoTransform,
   bakeTextTransform
@@ -156,13 +161,10 @@ import {
   rotateHandleSide,
   snapTurnedBox
 } from "@/editor/canvas/placement";
-import { renderPageCanvas } from "@/editor/canvas/render-page";
 import {
   measureTextHeight,
   minTextWidth,
-  TEXT_NODE_SCALE,
-  TEXT_UNITS_PER_MM,
-  textLayoutConfig
+  TEXT_NODE_SCALE
 } from "@/editor/canvas/text-layout";
 import {
   clientToStage,
@@ -187,6 +189,7 @@ import {
   pageSize
 } from "@/editor/geometry";
 import { scaleCrop } from "@/editor/image-renditions";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import type {
   Item,
   ItemPatch,
@@ -199,6 +202,7 @@ import type {
 import { useAssetStore } from "@/stores/assets";
 import { useDocumentStore } from "@/stores/document";
 import { useEditorUiStore } from "@/stores/editor-ui";
+import { useProjectStore } from "@/stores/project";
 import type { CanvasBridge } from "@/stores/editor-ui";
 import { useViewStore } from "@/stores/view";
 
@@ -247,6 +251,7 @@ const props = defineProps<{
 const doc = useDocumentStore();
 const assets = useAssetStore();
 const ui = useEditorUiStore();
+const project = useProjectStore();
 const view = useViewStore();
 
 const containerRef = useTemplateRef<HTMLDivElement>("container");
@@ -351,7 +356,7 @@ function onFontsChanged(): void {
   if (fontGeneration.value > 0) fontGeneration.value += 1;
 }
 
-const { images, ensure: ensureImages } = useCanvasImages(page);
+const { images } = useCanvasImages(page);
 
 /** The bitmap an asset is drawn from, when there is one that can be drawn. */
 function drawableImage(assetId: string): ImageBitmap | undefined {
@@ -368,14 +373,12 @@ watchEffect(() => {
   if (fontGeneration.value === 0) return;
   for (const item of page.value.items) {
     if (item.type !== "text") continue;
-    const width = Math.max(item.width, minTextWidth(item.fontSize));
-    const height = measureTextHeight({ ...item, width });
-    if (width > item.width || Math.abs(height - item.height) > 1e-6) {
-      doc.updateItem(
-        item.id,
-        { width, ...resizeFromTop(item, height) },
-        { derived: true }
-      );
+    const frame = settledTextFrame(item);
+    if (
+      frame.width > item.width ||
+      Math.abs(frame.height - item.height) > 1e-6
+    ) {
+      doc.updateItem(item.id, frame, { derived: true });
     }
   }
 });
@@ -427,10 +430,7 @@ const gridConfig = computed<Konva.ShapeConfig>(() => ({
 }));
 
 const contentConfig = computed<Konva.GroupConfig>(() => ({
-  clipX: 0,
-  clipY: 0,
-  clipWidth: pageDimensions.value.width,
-  clipHeight: pageDimensions.value.height,
+  ...contentClipConfig(pageDimensions.value),
   // While cropping, a click anywhere outside the image confirms the crop: the
   // items must not take it.
   listening: ui.cropItemId === null
@@ -452,44 +452,32 @@ function nodeKey(item: Item): string {
   return item.type === "text" ? `${item.id}:${fontGeneration.value}` : item.id;
 }
 
-/**
- * Attributes shared by the nodes of all items: the frame, by its centre. The
- * offset is a length inside the node, in the units the node is laid out in.
- */
-function frameConfig(item: Item, unitsPerMm = 1): Konva.NodeConfig {
-  return {
-    id: item.id,
-    name: ITEM_NODE_NAME,
-    x: item.x,
-    y: item.y,
-    offsetX: (item.width / 2) * unitsPerMm,
-    offsetY: (item.height / 2) * unitsPerMm,
-    rotation: item.rotation,
-    draggable: true
-  };
-}
+// The nodes of the items are configured in item-nodes, which the renderer of
+// the exported pages shares: only what belongs to the editor is added here.
 
 function photoConfig(item: PhotoItem): Konva.ImageConfig {
   const image = drawableImage(item.assetId);
   const asset = assets.get(item.assetId);
   return {
-    ...frameConfig(item),
-    width: item.width,
-    height: item.height,
-    image,
-    // The crop of an item is in pixels of the source image, which the bitmap
-    // drawn is a reduction of.
-    crop:
-      image && asset ? scaleCrop(item.crop, asset, image) : { ...item.crop },
-    ...(image ? {} : { fill: PHOTO_PLACEHOLDER_COLOR })
+    ...photoNodeConfig(
+      item,
+      image
+        ? {
+            image,
+            // The crop of an item is in pixels of the source image, which
+            // the bitmap drawn is a reduction of.
+            crop: asset ? scaleCrop(item.crop, asset, image) : { ...item.crop }
+          }
+        : null
+    ),
+    draggable: true
   };
 }
 
 function textConfig(item: TextItem): Konva.TextConfig {
   return {
-    ...frameConfig(item, TEXT_UNITS_PER_MM),
-    ...textLayoutConfig(item),
-    fill: item.color,
+    ...textNodeConfig(item),
+    draggable: true,
     visible: item.id !== ui.editingTextId
   };
 }
@@ -870,10 +858,13 @@ const editingItem = computed<TextItem | null>(() => {
   return item?.type === "text" && item.id === ui.editingTextId ? item : null;
 });
 
-function commitTextEdit(text: string): void {
+function commitTextEdit(typed: string): void {
   const item = editingItem.value;
   ui.stopTextEdit();
   if (!item) return;
+  // The field holds no more than a file may; a guard for what is put into
+  // it some other way.
+  const text = typed.slice(0, PROJECT_LIMITS.textLength);
   if (text.trim() === "") {
     doc.removeItem(item.id);
   } else if (text !== item.text) {
@@ -1208,6 +1199,9 @@ function keyCommand(event: KeyboardEvent): (() => void) | null {
 
 function onKeyDown(event: KeyboardEvent): void {
   if (ui.editingTextId !== null || ownsKeys(event.target)) return;
+  // A document being opened replaces this one: nothing is done to it
+  // meanwhile. A save leaves the editor free (see ProjectHost).
+  if (project.busy && project.progress?.activity !== "saving") return;
   // The photo dialog covers the whole page, and a button clicked in it gives
   // the focus up (see releasePointerFocus): the focus alone would not tell
   // that the keys are the dialog's. Escape must close it, not deselect an
@@ -1229,39 +1223,6 @@ function onKeyDown(event: KeyboardEvent): void {
 
 function onKeyUp(event: KeyboardEvent): void {
   if (ARROW_KEYS[event.key]) endNudge();
-}
-
-// --- Export ---------------------------------------------------------------
-
-/**
- * Renders the current page, white background and content only, at the given
- * number of pixels per millimetre.
- */
-async function renderPage(pixelRatio: number): Promise<HTMLCanvasElement> {
-  await loadFonts();
-  const assetIds = new Set(
-    page.value.items.flatMap(item =>
-      item.type === "photo" ? [item.assetId] : []
-    )
-  );
-  // Every image is tried before giving up, so that one failure does not
-  // leave the others unloaded for the next attempt.
-  await ensureImages(assetIds);
-  const missing = [...assetIds].filter(assetId => !drawableImage(assetId));
-  if (missing.length > 0) {
-    // The page would be rendered with a grey box in place of each photo.
-    throw new Error(`photos could not be decoded: ${missing.join(", ")}`);
-  }
-  // Fonts and images reach their Konva nodes on the next render.
-  await nextTick();
-  const content = contentRef.value?.getNode();
-  if (!content) throw new Error("the editor canvas is not mounted");
-  return renderPageCanvas(
-    content,
-    pageDimensions.value,
-    viewport.value,
-    pixelRatio
-  );
 }
 
 // --- Lifecycle ------------------------------------------------------------
@@ -1288,8 +1249,6 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", endNudge);
   endNudge();
 });
-
-defineExpose({ renderPage });
 </script>
 
 <style scoped>

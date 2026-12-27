@@ -2,7 +2,6 @@ package io.github.a4photos;
 
 import android.app.Activity;
 import android.app.PendingIntent;
-import android.os.Bundle;
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
@@ -84,7 +83,13 @@ public class GoogleAuthorizePlugin extends Plugin {
                 pendingCall = call;
                 consentLauncher.launch(new IntentSenderRequest.Builder(pendingIntent).build());
             })
-            .addOnFailureListener(e -> call.reject(e.getMessage(), "AUTHORIZE_FAILED", e));
+            .addOnFailureListener(e -> call.reject(e.getMessage(), failureCode(e), e));
+    }
+
+    /** Tells the web side a failure of the network, which the user can do something about, from the others. */
+    private static String failureCode(Exception e) {
+        boolean offline = e instanceof ApiException && ((ApiException) e).getStatusCode() == CommonStatusCodes.NETWORK_ERROR;
+        return offline ? "NETWORK_ERROR" : "AUTHORIZE_FAILED";
     }
 
     private void onConsentResult(ActivityResult activityResult) {
@@ -108,7 +113,7 @@ public class GoogleAuthorizePlugin extends Plugin {
             boolean canceled = e.getStatusCode() == CommonStatusCodes.CANCELED;
             call.reject(
                 "status " + e.getStatusCode() + ", resultCode " + resultCode + ": " + e.getMessage(),
-                canceled ? "CANCELED" : "AUTHORIZE_FAILED",
+                canceled ? "CANCELED" : failureCode(e),
                 e
             );
         } catch (Exception e) {
@@ -138,11 +143,6 @@ public class GoogleAuthorizePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("accessToken", accessToken);
         ret.put("grantedScopes", new JSArray(result.getGrantedScopes()));
-        // Prototype only: list which token response params exist (e.g. an expiry), never their values.
-        Bundle params = result.getTokenResponseParams();
-        if (params != null) {
-            ret.put("tokenResponseParamKeys", new JSArray(params.keySet()));
-        }
         call.resolve(ret);
     }
 }

@@ -10,6 +10,30 @@
         :covered-edges="coveredEdges"
         :bottom-reserve="ZOOM_CONTROL_RESERVE_PX"
       />
+      <!-- HTML over the canvas, never drawn in it: it cannot reach an
+           export. Only its button takes presses. -->
+      <div v-if="showEmptyHint" class="editor-page__empty">
+        <div class="editor-page__empty-content">
+          <div class="text-subtitle1 text-grey-8">{{
+            t("editor.empty.title")
+          }}</div>
+          <div class="text-body2 text-grey-8">{{
+            layout.panelDocked
+              ? t("editor.empty.hintDocked")
+              : t("editor.empty.hint")
+          }}</div>
+          <q-btn
+            v-if="!layout.panelDocked"
+            class="editor-page__empty-action"
+            unelevated
+            no-caps
+            color="primary"
+            icon="photo_library"
+            :label="t('editor.empty.action')"
+            @click="editorUi.openPhotoDialog()"
+          />
+        </div>
+      </div>
       <div class="editor-page__floating">
         <!-- The bar is only there for a text: the element around it always
              is, and tells how much of the canvas the bar covers. -->
@@ -39,6 +63,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
+import { useI18n } from "vue-i18n";
 
 import EditorCanvas from "@/components/editor/EditorCanvas.vue";
 import PageNavigator from "@/components/editor/PageNavigator.vue";
@@ -52,10 +77,23 @@ import { FLOATING_INSET_PX, ZOOM_CONTROL_RESERVE_PX } from "@/editor/layout";
 import { toolbarPlan } from "@/editor/toolbar";
 import { useDocumentStore } from "@/stores/document";
 import { useEditorUiStore } from "@/stores/editor-ui";
+import { useLibraryStore } from "@/stores/library";
 
+const { t } = useI18n();
 const documentStore = useDocumentStore();
 const editorUi = useEditorUiStore();
+const library = useLibraryStore();
 const layout = useEditorLayout();
+
+/**
+ * How to start, told on a document that has nothing yet. Under 1024 px the
+ * photo panel is a dialog that never opens by itself: without this a
+ * newcomer sees a white page under a row of icons. Not while the library is
+ * busy: a document being opened, or photos on their way, end it anyway.
+ */
+const showEmptyHint = computed(
+  () => documentStore.isEmpty && library.photos.length === 0 && !library.busy
+);
 
 /**
  * The bar under the page, if any.
@@ -186,6 +224,34 @@ function pageStyle(offset: number, height: number): { height: string } {
     min-width: 0;
     min-height: 0;
   }
+}
+
+// The words of an empty document, in the middle of the work area. Laid over
+// the canvas, out of the flow: the canvas keeps its size, and every press
+// beside the button.
+.editor-page__empty {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.editor-page__empty-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  max-width: 280px;
+}
+
+.editor-page__empty-action {
+  margin-top: 8px;
+  pointer-events: auto;
 }
 
 // What floats over the canvas instead of taking a row of the layout: resizing

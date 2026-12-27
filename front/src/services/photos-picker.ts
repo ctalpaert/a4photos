@@ -12,8 +12,10 @@ export interface PickingSession {
 }
 
 export interface PickedMediaItem {
+  /** Lasts from one session to the next: the same photo keeps its id. */
   id: string;
   createTime?: string;
+  /** PHOTO, VIDEO or TYPE_UNSPECIFIED. */
   type?: string;
   mediaFile: {
     /** Valid 60 minutes; needs a size or download suffix and the Authorization header. */
@@ -22,6 +24,16 @@ export interface PickedMediaItem {
     filename?: string;
     mediaFileMetadata?: { width?: number; height?: number };
   };
+}
+
+/**
+ * Whether a picked item is a photo. The picker also offers the user's
+ * videos, and the API has no setting to leave them out.
+ */
+export function isPhoto(item: PickedMediaItem): boolean {
+  if (item.type === "PHOTO") return true;
+  if (item.type === "VIDEO") return false;
+  return item.mediaFile.mimeType.startsWith("image/");
 }
 
 export class PhotosPickerError extends Error {
@@ -66,6 +78,12 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+/**
+ * Opens a session in which the user can pick up to `maxItemCount` items
+ * (Google's own limit, 2000, when left out). Google answers
+ * FAILED_PRECONDITION for an account without Google Photos, and
+ * RESOURCE_EXHAUSTED when the app has too many sessions open for the user.
+ */
 export function createSession(maxItemCount?: number): Promise<PickingSession> {
   return call<PickingSession>("/sessions", {
     method: "POST",

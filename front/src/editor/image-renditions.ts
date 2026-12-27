@@ -1,4 +1,5 @@
 import {
+  IMPORT_REDUCE_ABOVE_PIXELS,
   THUMBNAIL_JPEG_QUALITY,
   THUMBNAIL_MAX_LONG_SIDE_PX,
   THUMBNAIL_SHORT_SIDE_PX
@@ -53,6 +54,20 @@ export function scaleCrop(crop: Rect, source: Size, rendition: Size): Rect {
     width: crop.width * factorX,
     height: crop.height * factorY
   };
+}
+
+/**
+ * Whether a photo of that size, in pixels, has to be reduced before it is
+ * imported. A size that is unknown, or that the picker could not read (zero
+ * or less), leaves the photo as it is.
+ */
+export function exceedsImportLimit(
+  width: number | undefined,
+  height: number | undefined
+): boolean {
+  if (width === undefined || height === undefined) return false;
+  if (!(width > 0 && height > 0)) return false;
+  return width * height > IMPORT_REDUCE_ABOVE_PIXELS;
 }
 
 /** Memory taken by a decoded bitmap of that size. */

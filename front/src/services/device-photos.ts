@@ -2,11 +2,14 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { FilePicker } from "@capawesome/capacitor-file-picker";
 import type { PickedFile } from "@capawesome/capacitor-file-picker";
 
+import { IMPORT_LONG_SIDE_PX } from "@/editor/constants";
+import { exceedsImportLimit } from "@/editor/image-renditions";
+
 export interface DevicePhoto {
   blob: Blob;
   name: string;
   mimeType: string;
-  /** True when the original format was converted to JPEG on import. */
+  /** True when the photo was re-encoded as a JPEG on import. */
   converted: boolean;
 }
 
@@ -16,18 +19,25 @@ export interface PickedDevicePhoto {
   name: string;
   mimeType: string;
   /**
-   * Reads the photo, converting it when the web view cannot decode its
-   * format. Reading is left to the caller so that many photos are read one
-   * at a time, and never all held in memory before they are needed.
+   * Reads the photo, re-encoding it when the web view cannot decode its
+   * format or when it is too large to be decoded in full. Reading is left
+   * to the caller so that many photos are read one at a time, and never all
+   * held in memory before they are needed.
    */
-  load(): Promise<DevicePhoto>;
+  load(signal?: AbortSignal): Promise<DevicePhoto>;
 }
 
 interface ImageConvertPlugin {
-  /** Decodes any image Android can read and writes it as a JPEG in the app cache. */
+  /**
+   * Decodes any image Android can read and writes it as a JPEG in the app
+   * cache: halved as often as leaves its long side at `minLongSide` or more,
+   * or, with `maxLongSide`, scaled down to that long side when it is larger.
+   * Its transparent parts come out white.
+   */
   toJpeg(options: {
     uri: string;
     minLongSide?: number;
+    maxLongSide?: number;
   }): Promise<{ path: string; width: number; height: number }>;
   release(options: { path: string }): Promise<void>;
 }
@@ -37,11 +47,8 @@ const ImageConvert = registerPlugin<ImageConvertPlugin>("ImageConvert");
 /** Formats every WebView and browser the app targets can decode. */
 const WEB_DECODABLE = /^image\/(jpeg|png|webp|gif)$/;
 
-/** Long side of an A4 page at 300 dpi: converted photos are not kept larger than needed. */
-const MIN_LONG_SIDE_PX = 3508;
-
-async function readBlob(url: string): Promise<Blob> {
-  const response = await fetch(url);
+async function readBlob(url: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(url, signal ? { signal } : undefined);
   if (!response.ok) {
     throw new Error(`cannot read picked file: HTTP ${response.status}`);
   }
@@ -50,32 +57,54 @@ async function readBlob(url: string): Promise<Blob> {
   return blob;
 }
 
-/** HEIC (the iPhone default) and similar: let Android decode and re-encode. */
-async function convertToJpeg(uri: string): Promise<Blob> {
+/**
+ * Lets Android decode and re-encode: HEIC (the iPhone default) and similar,
+ * and, with `reduce`, a photo with too many pixels, which comes out with the
+ * long side a Google Photos download is capped to.
+ */
+async function convertToJpeg(
+  uri: string,
+  reduce: boolean,
+  signal?: AbortSignal
+): Promise<Blob> {
   const { path } = await ImageConvert.toJpeg({
     uri,
-    minLongSide: MIN_LONG_SIDE_PX
+    ...(reduce
+      ? { maxLongSide: IMPORT_LONG_SIDE_PX }
+      : { minLongSide: IMPORT_LONG_SIDE_PX })
   });
   try {
-    const blob = await readBlob(Capacitor.convertFileSrc(path));
+    const blob = await readBlob(Capacitor.convertFileSrc(path), signal);
     return new Blob([blob], { type: "image/jpeg" });
   } finally {
     await ImageConvert.release({ path }).catch(() => undefined);
   }
 }
 
-async function loadFile(file: PickedFile): Promise<DevicePhoto> {
+async function loadFile(
+  file: PickedFile,
+  signal?: AbortSignal
+): Promise<DevicePhoto> {
+  const decodable = WEB_DECODABLE.test(file.mimeType);
+  const tooLarge = exceedsImportLimit(file.width, file.height);
   if (
     Capacitor.getPlatform() === "android" &&
     file.path &&
-    !WEB_DECODABLE.test(file.mimeType)
+    (!decodable || tooLarge)
   ) {
-    return {
-      blob: await convertToJpeg(file.path),
-      name: file.name.replace(/\.[^.]+$/, "") + ".jpg",
-      mimeType: "image/jpeg",
-      converted: true
-    };
+    try {
+      return {
+        blob: await convertToJpeg(file.path, tooLarge, signal),
+        name: file.name.replace(/\.[^.]+$/, "") + ".jpg",
+        mimeType: "image/jpeg",
+        converted: true
+      };
+    } catch (error) {
+      // Android could not reduce it (before Android 9 it does not, and a
+      // huge photo may not fit in memory): a photo the web view can decode
+      // is still tried as it is.
+      if (!decodable || signal?.aborted) throw error;
+    }
   }
 
   let blob = file.blob;
@@ -84,7 +113,7 @@ async function loadFile(file: PickedFile): Promise<DevicePhoto> {
       file.webPath ??
       (file.path ? Capacitor.convertFileSrc(file.path) : undefined);
     if (!source) throw new Error("picked file has no readable path");
-    blob = await readBlob(source);
+    blob = await readBlob(source, signal);
   }
   return { blob, name: file.name, mimeType: file.mimeType, converted: false };
 }
@@ -123,13 +152,7 @@ export async function pickDevicePhotos(options: {
     return {
       name: file.name,
       mimeType: file.mimeType,
-      load: () => loadFile(file)
+      load: signal => loadFile(file, signal)
     };
   });
-}
-
-/** Picks and reads one photo; null when the user backs out. */
-export async function pickDevicePhoto(): Promise<DevicePhoto | null> {
-  const picked = await pickDevicePhotos({ multiple: false });
-  return picked?.[0]?.load() ?? null;
 }

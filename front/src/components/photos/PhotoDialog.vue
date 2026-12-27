@@ -3,6 +3,12 @@
   opened by the Photos button of the toolbar. Placing a photo closes it (the
   library store does), and so do its cross, Escape and the Android back
   button, which is why it must never be persistent or seamless.
+
+  It stays open while the user is away in the system picker or in Google
+  Photos: it is where the app says what it waits for, with the way to give
+  up, and where several photos picked show up. Closed meanwhile, it stops
+  nothing: the import is the stores', the Photos button of the toolbar
+  shows that it goes on, and the photos picked arrive all the same.
 -->
 <template>
   <!--

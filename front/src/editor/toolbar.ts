@@ -9,6 +9,7 @@ import type { Item } from "./types";
 
 export type ToolbarActionKey =
   | "photos"
+  | "new"
   | "open"
   | "save"
   | "exportPdf"
@@ -29,6 +30,7 @@ export type ToolbarActionKey =
 
 const PHOTO_GROUP: readonly ToolbarActionKey[] = ["photos"];
 const FILE_GROUP: readonly ToolbarActionKey[] = [
+  "new",
   "open",
   "save",
   "exportPdf",
@@ -72,15 +74,6 @@ export const COMPACT_BAR_ACTIONS: ReadonlySet<ToolbarActionKey> = new Set([
   "addText",
   "delete"
 ]);
-
-/**
- * Shown but disabled: files arrive with phase 5, PDF and print with phase 6.
- * They are in place now so that the widths checked on the three kinds of
- * device are the final ones.
- */
-export const UNAVAILABLE_ACTIONS: ReadonlySet<ToolbarActionKey> = new Set(
-  FILE_GROUP
-);
 
 export interface ToolbarPlan {
   /** Groups of buttons of the bar, in order; never an empty group. */
@@ -177,6 +170,17 @@ export interface ActionContext {
   /** Index of the page shown. */
   pageIndex: number;
   pageCount: number;
+  /**
+   * A document is being restored, opened, saved, exported or printed, or a
+   * new one made.
+   */
+  projectBusy: boolean;
+  /** The document can be replaced: nothing runs that it would cut short. */
+  canReplaceDocument: boolean;
+  /** The document has fewer pages than a file may hold. */
+  canAddPage: boolean;
+  /** The page shown has fewer items than a file may hold. */
+  canAddItem: boolean;
 }
 
 /** Whether the state of the document leaves the action nothing to do. */
@@ -199,6 +203,29 @@ function hasNoEffect(key: ToolbarActionKey, context: ActionContext): boolean {
       return context.pageIndex <= 0;
     case "nextPage":
       return context.pageIndex >= context.pageCount - 1;
+    // Not "addPage" nor "addText" at their limit: a button that is disabled
+    // cannot say why, the action does when it is pressed.
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether what the project is doing leaves no room for the action. Save is
+ * never refused for a document without changes: writing it again is
+ * harmless, and it is how an empty document gets a file.
+ */
+function isBlocked(key: ToolbarActionKey, context: ActionContext): boolean {
+  switch (key) {
+    case "new":
+    case "open":
+    // Neither beside an import nor beside a save: a page at print size and
+    // the original of a photo take the memory the others need.
+    case "exportPdf":
+    case "print":
+      return !context.canReplaceDocument;
+    case "save":
+      return context.projectBusy;
     default:
       return false;
   }
@@ -225,7 +252,7 @@ export function actionState(
   context: ActionContext
 ): ActionState {
   return {
-    disable: UNAVAILABLE_ACTIONS.has(key) || hasNoEffect(key, context),
+    disable: hasNoEffect(key, context) || isBlocked(key, context),
     pressed: pressedState(key, context)
   };
 }

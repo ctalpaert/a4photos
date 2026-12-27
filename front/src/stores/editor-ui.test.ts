@@ -354,3 +354,43 @@ describe("settleEdits", () => {
     expect(ui.cropItemId).toBeNull();
   });
 });
+
+describe("unsaved changes prompt", () => {
+  it("is closed until asked, and resolves with the answer", async () => {
+    expect(ui.unsavedPrompt).toBe(false);
+
+    const asked = ui.askUnsaved();
+    expect(ui.unsavedPrompt).toBe(true);
+
+    ui.answerUnsaved("discard");
+    expect(ui.unsavedPrompt).toBe(false);
+    await expect(asked).resolves.toBe("discard");
+  });
+
+  it("answers cancel to a second question while one is open", async () => {
+    const first = ui.askUnsaved();
+
+    await expect(ui.askUnsaved()).resolves.toBe("cancel");
+    expect(ui.unsavedPrompt).toBe(true);
+
+    ui.answerUnsaved("save");
+    await expect(first).resolves.toBe("save");
+  });
+
+  it("can be asked again once answered", async () => {
+    const first = ui.askUnsaved();
+    ui.answerUnsaved("cancel");
+    await expect(first).resolves.toBe("cancel");
+
+    const second = ui.askUnsaved();
+    expect(ui.unsavedPrompt).toBe(true);
+    ui.answerUnsaved("save");
+    await expect(second).resolves.toBe("save");
+  });
+
+  it("ignores an answer nobody asked for", () => {
+    ui.answerUnsaved("save");
+
+    expect(ui.unsavedPrompt).toBe(false);
+  });
+});

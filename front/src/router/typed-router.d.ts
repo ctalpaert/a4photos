@@ -52,13 +52,6 @@ declare module 'vue-router/auto-routes' {
       { path: ParamValue<false> },
       | never
     >,
-    '/prototype': RouteRecordInfo<
-      '/prototype',
-      '/prototype',
-      Record<never, never>,
-      Record<never, never>,
-      | never
-    >,
   }
 
   /**
@@ -96,14 +89,6 @@ declare module 'vue-router/auto-routes' {
         | never
       pathParamNames:
         | 'path'
-    }
-    'src/pages/prototype.vue': {
-      routes:
-        | '/prototype'
-      views:
-        | never
-      pathParamNames:
-        | never
     }
   }
 

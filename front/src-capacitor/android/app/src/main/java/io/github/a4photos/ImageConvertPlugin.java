@@ -1,6 +1,8 @@
 package io.github.a4photos;
 
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.os.Build;
@@ -17,8 +19,10 @@ import java.io.OutputStream;
 import java.util.UUID;
 
 /**
- * Converts images the WebView cannot decode (HEIC from iPhones, mainly) to JPEG
- * with the platform decoder, which also applies the EXIF orientation.
+ * Re-encodes an image as a JPEG with the platform decoder, which also applies the EXIF
+ * orientation: images the WebView cannot decode (HEIC from iPhones, mainly), and photos
+ * with more pixels than the WebView can be asked to decode, which are reduced on the way
+ * (maxLongSide). JPEG has no transparency: the clear parts of an image come out white.
  */
 @CapacitorPlugin(name = "ImageConvert")
 public class ImageConvertPlugin extends Plugin {
@@ -35,13 +39,26 @@ public class ImageConvertPlugin extends Plugin {
         }
         // Decoding is downsampled so that the long side stays at or above this size.
         int minLongSide = call.getInt("minLongSide", 3508);
+        // An image whose long side is above this one is scaled down to it instead: halving
+        // alone leaves most photos between 20 and 50 megapixels as large as they were.
+        int maxLongSide = call.getInt("maxLongSide", 0);
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             call.reject("This Android version cannot decode this image format", "UNSUPPORTED");
             return;
         }
         Bitmap bitmap = null;
         try {
-            bitmap = decode(Uri.parse(uri), Math.max(1, minLongSide));
+            bitmap = decode(Uri.parse(uri), Math.max(1, minLongSide), maxLongSide);
+            if (bitmap.hasAlpha()) {
+                // Compressed as it is, its clear parts would come out black: the app shows
+                // them white, as the page is and as its thumbnails are made.
+                Bitmap flat = Bitmap.createBitmap(bitmap.getWidth(), bitmap.getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(flat);
+                canvas.drawColor(Color.WHITE);
+                canvas.drawBitmap(bitmap, 0, 0, null);
+                bitmap.recycle();
+                bitmap = flat;
+            }
             File dir = new File(getContext().getCacheDir(), OUTPUT_DIR);
             if (!dir.isDirectory() && !dir.mkdirs()) {
                 throw new IOException("cannot create " + dir);
@@ -90,13 +107,20 @@ public class ImageConvertPlugin extends Plugin {
     }
 
     @RequiresApi(Build.VERSION_CODES.P)
-    private Bitmap decode(Uri uri, int minLongSide) throws IOException {
+    private Bitmap decode(Uri uri, int minLongSide, int maxLongSide) throws IOException {
         ImageDecoder.Source source = ImageDecoder.createSource(getContext().getContentResolver(), uri);
         return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
             // A software bitmap can be compressed; a hardware one cannot be read back.
             decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-            int longSide = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
-            decoder.setTargetSampleSize(Math.max(1, longSide / minLongSide));
+            int width = info.getSize().getWidth();
+            int height = info.getSize().getHeight();
+            int longSide = Math.max(width, height);
+            if (maxLongSide > 0 && longSide > maxLongSide) {
+                float scale = (float) maxLongSide / longSide;
+                decoder.setTargetSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+            } else {
+                decoder.setTargetSampleSize(Math.max(1, longSide / minLongSide));
+            }
         });
     }
 }

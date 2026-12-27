@@ -7,8 +7,7 @@ import {
   PAGE_STATUS_WIDTH_PX,
   planWidth,
   TOOLBAR_GROUPS,
-  toolbarPlan,
-  UNAVAILABLE_ACTIONS
+  toolbarPlan
 } from "./toolbar";
 import type { ActionContext, ToolbarActionKey, ToolbarPlan } from "./toolbar";
 import type { PhotoItem, TextItem } from "./types";
@@ -20,7 +19,13 @@ const TABLET_PORTRAIT = 760;
 const WIDE = 1024;
 const TIERS = [PHONE, SMALL_TABLET, TABLET_PORTRAIT, WIDE];
 
-const FILE_ACTIONS: ToolbarActionKey[] = ["open", "save", "exportPdf", "print"];
+const FILE_ACTIONS: ToolbarActionKey[] = [
+  "new",
+  "open",
+  "save",
+  "exportPdf",
+  "print"
+];
 const PAGE_ACTIONS: ToolbarActionKey[] = [
   "deletePage",
   "previousPage",
@@ -78,6 +83,10 @@ function context(overrides: Partial<ActionContext> = {}): ActionContext {
     canRedo: false,
     pageIndex: 0,
     pageCount: 1,
+    projectBusy: false,
+    canReplaceDocument: true,
+    canAddPage: true,
+    canAddItem: true,
     ...overrides
   };
 }
@@ -86,18 +95,12 @@ describe("toolbar groups", () => {
   it("lists every tool once, in the order of the bar", () => {
     expect(TOOLBAR_GROUPS).toEqual([
       ["photos"],
-      ["open", "save", "exportPdf", "print"],
+      FILE_ACTIONS,
       ["undo", "redo"],
       ["addText", "bringToFront", "rotate", "crop", "delete"],
       ["grid", "orientation"]
     ]);
     expect(new Set(ALL_ACTIONS).size).toBe(ALL_ACTIONS.length);
-  });
-
-  it("marks the four file actions as not available yet", () => {
-    expect([...UNAVAILABLE_ACTIONS].toSorted()).toEqual(
-      FILE_ACTIONS.toSorted()
-    );
   });
 });
 
@@ -128,7 +131,7 @@ describe("toolbarPlan", () => {
     expect(plan.menu).toEqual([
       ["bringToFront", "rotate", "crop"],
       ["grid", "orientation"],
-      ["open", "save", "exportPdf", "print"]
+      FILE_ACTIONS
     ]);
     expect(plan.pageNav).toEqual(PAGE_ACTIONS);
     expect(plan.pageNavPlace).toBe("bottom");
@@ -143,7 +146,7 @@ describe("toolbarPlan", () => {
           ["addText", "bringToFront", "rotate", "crop", "delete"],
           ["grid", "orientation"]
         ],
-        menu: [["open", "save", "exportPdf", "print"]],
+        menu: [FILE_ACTIONS],
         pageNav: PAGE_ACTIONS,
         pageNavPlace: "bottom"
       });
@@ -159,7 +162,7 @@ describe("toolbarPlan", () => {
           ["addText", "bringToFront", "rotate", "crop", "delete"],
           ["grid", "orientation"]
         ],
-        menu: [["open", "save", "exportPdf", "print"], ["deletePage"]],
+        menu: [FILE_ACTIONS, ["deletePage"]],
         pageNav: ["previousPage", "nextPage", "addPage"],
         pageNavPlace: "header"
       });
@@ -170,7 +173,7 @@ describe("toolbarPlan", () => {
     for (const width of [WIDE, 1536]) {
       expect(planAt(width)).toEqual({
         bar: [
-          ["open", "save", "exportPdf", "print"],
+          FILE_ACTIONS,
           ["undo", "redo"],
           ["addText", "bringToFront", "rotate", "crop", "delete"],
           ["grid", "orientation"]
@@ -217,9 +220,9 @@ describe("toolbarPlan", () => {
     plan.bar[0]?.push("photos");
     plan.pageNav.pop();
 
-    expect(planAt(WIDE).bar[0]).toEqual(["open", "save", "exportPdf", "print"]);
+    expect(planAt(WIDE).bar[0]).toEqual(FILE_ACTIONS);
     expect(planAt(WIDE).pageNav).toEqual(PAGE_ACTIONS);
-    expect(TOOLBAR_GROUPS[1]).toEqual(["open", "save", "exportPdf", "print"]);
+    expect(TOOLBAR_GROUPS[1]).toEqual(FILE_ACTIONS);
   });
 });
 
@@ -260,6 +263,10 @@ describe("planWidth", () => {
     ).toBe(24);
   });
 
+  it("needs 863 px beside the docked panel, with the five file actions", () => {
+    expect(planWidth(planAt(WIDE))).toBe(24 + 18 * 42 + 3 * 9 + 56);
+  });
+
   // Fails when a later phase adds a button that no longer fits a layout.
   it.each(TIERS)("fits the narrowest window of the %i px layout", width => {
     expect(planWidth(planAt(width))).toBeLessThanOrEqual(width);
@@ -267,11 +274,55 @@ describe("planWidth", () => {
 });
 
 describe("actionState", () => {
-  it("disables the file actions while they are not available", () => {
-    const state = context({ selected: photo, canUndo: true, canRedo: true });
+  it("allows PDF export and print on any document, an empty one included", () => {
+    for (const key of ["exportPdf", "print"] as const) {
+      expect(actionState(key, context())).toEqual({
+        disable: false,
+        pressed: null
+      });
+    }
+  });
 
-    for (const key of UNAVAILABLE_ACTIONS) {
-      expect(actionState(key, state)).toEqual({ disable: true, pressed: null });
+  it("refuses PDF export and print beside an import, a save or anything else that runs", () => {
+    // An import: the project itself is not busy.
+    const importing = context({ canReplaceDocument: false });
+    const busy = context({ projectBusy: true, canReplaceDocument: false });
+
+    for (const key of ["exportPdf", "print"] as const) {
+      expect(actionState(key, importing).disable).toBe(true);
+      expect(actionState(key, busy).disable).toBe(true);
+    }
+  });
+
+  it("allows new, open and save on a document without changes or file", () => {
+    for (const key of ["new", "open", "save"] as const) {
+      expect(actionState(key, context())).toEqual({
+        disable: false,
+        pressed: null
+      });
+    }
+  });
+
+  it("refuses new and open while the document cannot be replaced", () => {
+    const state = context({ canReplaceDocument: false });
+
+    expect(actionState("new", state).disable).toBe(true);
+    expect(actionState("open", state).disable).toBe(true);
+    // An import is running: what it brought in so far can be saved.
+    expect(actionState("save", state).disable).toBe(false);
+  });
+
+  it("refuses save while the project is busy", () => {
+    const state = context({ projectBusy: true, canReplaceDocument: false });
+
+    expect(actionState("save", state).disable).toBe(true);
+  });
+
+  it("leaves the tools of the page alone whatever the project does", () => {
+    const state = context({ projectBusy: true, canReplaceDocument: false });
+
+    for (const key of ["photos", "addText", "grid", "addPage"] as const) {
+      expect(actionState(key, state).disable).toBe(false);
     }
   });
 
@@ -373,6 +424,21 @@ describe("actionState", () => {
     expect(actionState("nextPage", middle).disable).toBe(false);
     expect(actionState("previousPage", last).disable).toBe(false);
     expect(actionState("nextPage", last).disable).toBe(true);
+  });
+
+  it("keeps what adds to a document, or to a page, enabled when it is full: the action says why", () => {
+    expect(actionState("addPage", context()).disable).toBe(false);
+    expect(actionState("addText", context()).disable).toBe(false);
+    expect(actionState("addPage", context({ canAddPage: false })).disable).toBe(
+      false
+    );
+    expect(actionState("addText", context({ canAddItem: false })).disable).toBe(
+      false
+    );
+    // The tray stays reachable: its photos go to other pages.
+    expect(actionState("photos", context({ canAddItem: false })).disable).toBe(
+      false
+    );
   });
 
   it("disables delete page for the only page of a document", () => {

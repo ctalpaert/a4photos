@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { applyCropRect, fullImageFrame, itemBounds } from "../geometry";
+import { buildProjectFile } from "../project-schema";
 import type { PhotoItem, Rect } from "../types";
 import {
   CROP_HANDLES,
   cropDimBands,
+  cropHandleCursor,
   cropHandlePoint,
   cropPatch,
   itemCropRect,
@@ -69,6 +71,29 @@ describe("sameRect", () => {
     expect(sameRect(RECT, { ...RECT })).toBe(true);
     expect(sameRect(RECT, { ...RECT, width: 80.001 })).toBe(false);
     expect(sameRect(RECT, { ...RECT, y: -29 })).toBe(false);
+  });
+});
+
+describe("cropHandleCursor", () => {
+  it("points along the move of the handle on an upright photo", () => {
+    expect(cropHandleCursor("top", 0)).toBe("ns-resize");
+    expect(cropHandleCursor("bottom", 0)).toBe("ns-resize");
+    expect(cropHandleCursor("left", 0)).toBe("ew-resize");
+    expect(cropHandleCursor("right", 0)).toBe("ew-resize");
+    expect(cropHandleCursor("top-left", 0)).toBe("nwse-resize");
+    expect(cropHandleCursor("bottom-right", 0)).toBe("nwse-resize");
+    expect(cropHandleCursor("top-right", 0)).toBe("nesw-resize");
+    expect(cropHandleCursor("bottom-left", 0)).toBe("nesw-resize");
+  });
+
+  it("turns with the photo", () => {
+    expect(cropHandleCursor("top", 90)).toBe("ew-resize");
+    expect(cropHandleCursor("top-left", 90)).toBe("nesw-resize");
+    expect(cropHandleCursor("top", 45)).toBe("nesw-resize");
+    expect(cropHandleCursor("top", 20)).toBe("ns-resize");
+    expect(cropHandleCursor("top", 30)).toBe("nesw-resize");
+    expect(cropHandleCursor("left", 359.5)).toBe("ew-resize");
+    expect(cropHandleCursor("top", -90)).toBe("ew-resize");
   });
 });
 
@@ -281,5 +306,63 @@ describe("cropPatch", () => {
     expect(plain.y).toBeGreaterThan(210);
     expect(patch).toMatchObject({ x: 297, y: 210 });
     expect(patch.crop).toEqual(plain.crop);
+  });
+});
+
+describe("a crop undone by dragging its handle back out", () => {
+  // A 4000 x 3000 photo as it is added to a portrait page: 126 x 94.5 mm.
+  const asset = { width: 4000, height: 3000 };
+  const whole: PhotoItem = {
+    id: "photo",
+    type: "photo",
+    assetId: "asset",
+    x: 105,
+    y: 148.5,
+    width: 126,
+    height: 94.5,
+    rotation: 0,
+    crop: { x: 0, y: 0, width: 4000, height: 3000 }
+  };
+
+  function drag(
+    item: PhotoItem,
+    handle: "right" | "bottom-right",
+    to: { x: number; y: number }
+  ): PhotoItem {
+    const image = fullImageFrame(item, asset);
+    const rect = resizeCropRect(itemCropRect(item), handle, to, image, MIN);
+    return { ...item, ...cropPatch(item, asset, rect, "portrait") };
+  }
+
+  it("never leaves a crop that starts before the image, and the document can be written", () => {
+    let checked = 0;
+    for (let step = 0; step < 1200; step++) {
+      // The right edge is brought in, to a place that changes by 0.05 mm.
+      const inwards = -62.95 + step * 0.05;
+      const cropped = drag(whole, "right", { x: inwards, y: 0 });
+      // Then dragged back out, past the edge of the image.
+      const undone = drag(cropped, "bottom-right", { x: 500, y: 500 });
+
+      expect(undone.crop.x).toBeGreaterThanOrEqual(0);
+      expect(undone.crop.y).toBeGreaterThanOrEqual(0);
+      expect(undone.crop.x + undone.crop.width).toBeLessThanOrEqual(4000.01);
+      expect(() =>
+        buildProjectFile({
+          pages: [{ id: "page", orientation: "portrait", items: [undone] }],
+          currentPageIndex: 0,
+          assets: [
+            {
+              id: "asset",
+              type: "image/jpeg",
+              ...asset,
+              name: "a.jpg",
+              source: "device"
+            }
+          ]
+        })
+      ).not.toThrow();
+      checked++;
+    }
+    expect(checked).toBe(1200);
   });
 });

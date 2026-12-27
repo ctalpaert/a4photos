@@ -9,8 +9,10 @@
     class="text-editor"
     rows="1"
     spellcheck="false"
+    :aria-label="t('editor.text.content')"
+    :maxlength="PROJECT_LIMITS.textLength"
     :style="style"
-    @input="fitHeight"
+    @input="onInput"
     @blur="onBlur"
     @keydown="onKeyDown"
   ></textarea>
@@ -18,12 +20,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, useTemplateRef, watch } from "vue";
+import { useI18n } from "vue-i18n";
 
+import { useNotify } from "@/composables/use-notify";
 import { TEXT_FORMAT_CONTROLS_ATTRIBUTE } from "@/editor/canvas/constants";
 import { pageToStage } from "@/editor/canvas/viewport";
 import type { Viewport } from "@/editor/canvas/viewport";
 import { TEXT_LINE_HEIGHT } from "@/editor/constants";
 import { itemCorners, ptToMm } from "@/editor/geometry";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import type { TextItem } from "@/editor/types";
 
 const props = defineProps<{ item: TextItem; viewport: Viewport }>();
@@ -33,6 +38,9 @@ const emit = defineEmits<{
   commit: [text: string];
   cancel: [];
 }>();
+
+const { t, locale } = useI18n();
+const notify = useNotify();
 
 const field = useTemplateRef<HTMLTextAreaElement>("field");
 
@@ -66,6 +74,32 @@ function fitHeight(): void {
   if (!element) return;
   element.style.height = "auto";
   element.style.height = `${element.scrollHeight}px`;
+}
+
+// Said once per edit: the field is mounted for each one.
+let lengthLimitSaid = false;
+
+/**
+ * The field stops taking characters at the length a file may hold, and cuts
+ * what is pasted beyond it: without a word, the text would seem to be lost.
+ */
+function onInput(): void {
+  fitHeight();
+  const element = field.value;
+  if (
+    lengthLimitSaid ||
+    !element ||
+    element.value.length < PROJECT_LIMITS.textLength
+  ) {
+    return;
+  }
+  lengthLimitSaid = true;
+  notify({
+    type: "info",
+    message: t("editor.limits.text", {
+      max: new Intl.NumberFormat(locale.value).format(PROJECT_LIMITS.textLength)
+    })
+  });
 }
 
 function commit(): void {

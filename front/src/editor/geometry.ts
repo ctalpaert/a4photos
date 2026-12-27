@@ -185,7 +185,12 @@ function clampSpan(
   const from = Math.min(Math.max(start, min), max);
   const to = Math.min(Math.max(start + length, min), max);
   const clamped = Math.max(to - from, Math.min(minLength, max - min));
-  return { start: Math.min(from, max - clamped), length: clamped };
+  // `max - clamped` can come out a hair under `min` when the span is the
+  // whole range: the start never leaves it.
+  return {
+    start: Math.max(min, Math.min(from, max - clamped)),
+    length: clamped
+  };
 }
 
 /**

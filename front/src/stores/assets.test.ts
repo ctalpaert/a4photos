@@ -13,6 +13,8 @@ import {
   THUMBNAIL_JPEG_QUALITY,
   THUMBNAIL_SHORT_SIDE_PX
 } from "@/editor/constants";
+import { PhotoSizeMismatch } from "@/editor/export/photo-decode";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import type { Size } from "@/editor/types";
 
 import { useAssetStore } from "./assets";
@@ -54,6 +56,8 @@ let store: ReturnType<typeof useAssetStore>;
 let bitmaps: FakeBitmap[];
 let canvases: FakeCanvas[];
 let sizes: Map<Blob, Size>;
+/** The parts of a bitmap that were asked for: x, y, width, height. */
+let regions: number[][];
 /** Number of decodes of a blob that fail before one succeeds. */
 let decodeFailures: Map<Blob, number>;
 let failNextResize: boolean;
@@ -74,10 +78,15 @@ function photo(width = 4032, height = 3024): Blob {
   return blob;
 }
 
+// (image, options), or (image, sx, sy, sw, sh, options) for a part of it.
 async function fakeCreateImageBitmap(
   source: Blob | FakeBitmap,
-  options?: ImageBitmapOptions
+  ...rest: (number | ImageBitmapOptions | undefined)[]
 ): Promise<FakeBitmap> {
+  const last = rest.at(-1);
+  const options = typeof last === "object" ? last : undefined;
+  const [, , regionWidth, regionHeight] = rest;
+  if (rest.length > 1) regions.push(rest.slice(0, 4) as number[]);
   // Decoding takes time: whatever may run meanwhile does.
   await tick();
   if (source instanceof FakeBitmap) {
@@ -87,8 +96,12 @@ async function fakeCreateImageBitmap(
     }
     return new FakeBitmap(
       {
-        width: options?.resizeWidth ?? source.width,
-        height: options?.resizeHeight ?? source.height
+        width:
+          options?.resizeWidth ??
+          (typeof regionWidth === "number" ? regionWidth : source.width),
+        height:
+          options?.resizeHeight ??
+          (typeof regionHeight === "number" ? regionHeight : source.height)
       },
       "resize"
     );
@@ -153,6 +166,7 @@ beforeEach(() => {
   bitmaps = [];
   canvases = [];
   sizes = new Map();
+  regions = [];
   decodeFailures = new Map();
   failNextResize = false;
   failNextEncode = false;
@@ -206,10 +220,31 @@ describe("asset store: add", () => {
     expect(bitmaps[0]?.closes).toBe(1);
   });
 
+  it("cuts a name longer than a file may hold", async () => {
+    const asset = await store.add(photo(), {
+      name: "n".repeat(PROJECT_LIMITS.nameLength + 40)
+    });
+    expect(asset.name).toHaveLength(PROJECT_LIMITS.nameLength);
+  });
+
   it("names an image '' and takes it for a device photo by default", async () => {
     const asset = await store.add(photo());
     expect(asset.name).toBe("");
     expect(asset.source).toBe("device");
+  });
+
+  it("keeps the identifier a photo has at its source, when it has one", async () => {
+    const named = await store.add(photo(), {
+      name: "IMG_0001.jpg",
+      source: "google",
+      sourceId: "media-item-1"
+    });
+    const unnamed = await store.add(photo(), { source: "device" });
+
+    expect(named.sourceId).toBe("media-item-1");
+    expect(store.get(named.id)?.sourceId).toBe("media-item-1");
+    // Absent rather than undefined, as the type has it.
+    expect("sourceId" in unnamed).toBe(false);
   });
 
   it("draws the thumbnail on white, at the tile size, as a JPEG", async () => {
@@ -420,6 +455,125 @@ describe("asset store: display", () => {
     store.remove(asset.id);
 
     await expect(pending).rejects.toThrow("unknown asset");
+    expect(openBitmaps()).toEqual([]);
+  });
+});
+
+describe("asset store: exportBitmap", () => {
+  const PLAN = {
+    region: { x: 1000, y: 500, width: 2000, height: 1500 },
+    size: { width: 1181, height: 886 }
+  };
+
+  it("gives the part asked for of the original, and closes the full decode", async () => {
+    const asset = await store.add(photo());
+    const decoded = decodes;
+
+    const bitmap = await store.exportBitmap(asset.id, PLAN);
+
+    expect([bitmap.width, bitmap.height]).toEqual([1181, 886]);
+    expect(decodes).toBe(decoded + 1);
+    expect(regions).toEqual([[1000, 500, 2000, 1500]]);
+    // The caller's to close: nothing else is left open.
+    expect(openBitmaps()).toEqual([bitmap]);
+    expect(fullDecodesOpen).toBe(0);
+  });
+
+  it("keeps nothing: every request decodes again", async () => {
+    const asset = await store.add(photo());
+    const decoded = decodes;
+
+    const first = await store.exportBitmap(asset.id, PLAN);
+    first.close();
+    const second = await store.exportBitmap(asset.id, PLAN);
+
+    expect(second).not.toBe(first);
+    expect(decodes).toBe(decoded + 2);
+    second.close();
+    expect(openBitmaps()).toEqual([]);
+  });
+
+  it("leaves the display bitmap of the asset alone", async () => {
+    const asset = await store.add(photo());
+    const display = await store.display(asset.id);
+
+    const bitmap = await store.exportBitmap(asset.id, PLAN);
+    bitmap.close();
+
+    expect(await store.display(asset.id)).toBe(display);
+    expect(display.width).toBe(2048);
+  });
+
+  it("gives the full decode itself for a whole image at its own size", async () => {
+    const asset = await store.add(photo(800, 600));
+    const bitmap = await store.exportBitmap(asset.id, {
+      region: { x: 0, y: 0, width: 800, height: 600 },
+      size: { width: 800, height: 600 }
+    });
+
+    expect([bitmap.width, bitmap.height]).toEqual([800, 600]);
+    expect(regions).toEqual([]);
+    expect(openBitmaps()).toEqual([bitmap]);
+  });
+
+  it("decodes in turn with the display bitmaps and the imports", async () => {
+    const first = await store.add(photo());
+    const second = await store.add(photo());
+    mostFullDecodesOpen = 0;
+
+    const results = await Promise.allSettled([
+      store.display(first.id),
+      store.exportBitmap(second.id, PLAN),
+      store.add(photo()),
+      store.exportBitmap(first.id, PLAN),
+      store.display(second.id)
+    ]);
+
+    expect(results.map(result => result.status)).toEqual(
+      Array.from({ length: 5 }, () => "fulfilled")
+    );
+    expect(mostFullDecodesOpen).toBe(1);
+    expect(fullDecodesOpen).toBe(0);
+  });
+
+  it("rejects for an unknown asset", async () => {
+    await expect(store.exportBitmap("nope", PLAN)).rejects.toThrow(
+      "unknown asset"
+    );
+  });
+
+  it("rejects when the original cannot be decoded, and tries again when asked", async () => {
+    const blob = photo();
+    const asset = await store.add(blob);
+    decodeFailures.set(blob, 1);
+
+    await expect(store.exportBitmap(asset.id, PLAN)).rejects.toThrow(
+      "cannot decode"
+    );
+    expect(openBitmaps()).toEqual([]);
+    expect((await store.exportBitmap(asset.id, PLAN)).width).toBe(1181);
+  });
+
+  it("closes the full decode when the part cannot be made", async () => {
+    const asset = await store.add(photo());
+    failNextResize = true;
+
+    await expect(store.exportBitmap(asset.id, PLAN)).rejects.toThrow(
+      "cannot resize"
+    );
+    expect(openBitmaps()).toEqual([]);
+    expect(fullDecodesOpen).toBe(0);
+  });
+
+  it("rejects an original that no longer decodes at the size recorded", async () => {
+    const blob = photo();
+    const asset = await store.add(blob);
+    // As a web view that would turn the photo the other way.
+    sizes.set(blob, { width: 3024, height: 4032 });
+
+    await expect(store.exportBitmap(asset.id, PLAN)).rejects.toBeInstanceOf(
+      PhotoSizeMismatch
+    );
     expect(openBitmaps()).toEqual([]);
   });
 });
@@ -661,5 +815,139 @@ describe("asset store: releaseDisplay and remove", () => {
   it("ignores the removal of an unknown asset", () => {
     store.remove("missing");
     expect(revoked).toEqual([]);
+  });
+});
+
+describe("asset store: prepare, discard and replaceAll", () => {
+  it("decodes without registering anything", async () => {
+    const blob = photo(800, 600);
+    const prepared = await store.prepare(blob, {
+      id: "saved-id",
+      name: "beach.png",
+      source: "google",
+      sourceId: "media-1"
+    });
+
+    expect(prepared.asset).toEqual({
+      id: "saved-id",
+      blob,
+      width: 800,
+      height: 600,
+      name: "beach.png",
+      source: "google",
+      sourceId: "media-1"
+    });
+    expect(prepared.thumbnail.type).toBe("image/jpeg");
+    expect(prepared.display).toBeNull();
+    expect(store.assets).toEqual([]);
+    expect(store.get("saved-id")).toBeUndefined();
+    expect(createObjectUrl).not.toHaveBeenCalled();
+    expect(openBitmaps()).toEqual([]);
+  });
+
+  it("gives an id of its own to an image that has none", async () => {
+    const first = await store.prepare(photo());
+    const second = await store.prepare(photo());
+    expect(first.asset.id).not.toBe(second.asset.id);
+    expect(first.asset.name).toBe("");
+    expect(first.asset.source).toBe("device");
+    expect("sourceId" in first.asset).toBe(false);
+  });
+
+  it("makes the display bitmap when asked, and discard closes it", async () => {
+    const prepared = await store.prepare(photo(), {}, { prime: true });
+    expect(prepared.display).not.toBeNull();
+    expect(openBitmaps()).toHaveLength(1);
+
+    store.discard(prepared);
+    expect(openBitmaps()).toEqual([]);
+    expect(revoked).toEqual([]);
+    // Nothing to close without a display bitmap.
+    store.discard(await store.prepare(photo()));
+  });
+
+  it("rejects for an image that cannot be decoded and leaves nothing open", async () => {
+    const blob = photo();
+    decodeFailures.set(blob, 1);
+    await expect(store.prepare(blob, { id: "x" })).rejects.toThrow(
+      "cannot decode"
+    );
+    expect(openBitmaps()).toEqual([]);
+    expect(store.assets).toEqual([]);
+  });
+
+  it("decodes in turn with the imports", async () => {
+    await Promise.all([
+      store.prepare(photo()),
+      store.add(photo()),
+      store.prepare(photo(), {}, { prime: true })
+    ]);
+    expect(mostFullDecodesOpen).toBe(1);
+  });
+
+  it("registers what was prepared in the order given, with what was decoded", async () => {
+    const one = await store.prepare(photo(), { id: "one" }, { prime: true });
+    const two = await store.prepare(photo(100, 80), { id: "two" });
+    const decoded = decodes;
+    store.replaceAll([two, one]);
+
+    expect(store.assets.map(asset => asset.id)).toEqual(["two", "one"]);
+    expect(store.get("one")).toBe(one.asset);
+    expect(store.thumbnailUrl("two")).toBeDefined();
+    expect(store.thumbnailUrl("one")).not.toBe(store.thumbnailUrl("two"));
+    // The display bitmap made with the decode is the one that is drawn.
+    expect(await store.display("one")).toBe(one.display);
+    expect(decodes).toBe(decoded);
+  });
+
+  it("frees every asset it replaces", async () => {
+    const old = await store.add(photo(), {}, { prime: true });
+    const other = await store.add(photo());
+    const urls = [store.thumbnailUrl(old.id), store.thumbnailUrl(other.id)];
+    const next = await store.prepare(photo(), { id: "next" });
+    store.replaceAll([next]);
+
+    expect(openBitmaps()).toEqual([]);
+    expect(revoked).toEqual(urls);
+    expect(store.get(old.id)).toBeUndefined();
+    expect(store.assets.map(asset => asset.id)).toEqual(["next"]);
+    await expect(store.display(old.id)).rejects.toThrow("unknown asset");
+
+    store.replaceAll([]);
+    expect(store.assets).toEqual([]);
+    expect(revoked).toHaveLength(3);
+  });
+
+  it("gives up a display decode that was waiting for its turn", async () => {
+    const first = await store.add(photo());
+    const second = await store.add(photo());
+    const running = store.display(first.id);
+    const waiting = store.display(second.id);
+    const outcome = Promise.allSettled([running, waiting]);
+    const decoded = decodes;
+    store.replaceAll([]);
+
+    const [ran, waited] = await outcome;
+    expect(ran.status).toBe("rejected");
+    expect(waited.status).toBe("rejected");
+    // Neither was decoded for nothing: the first had not started either.
+    expect(decodes).toBe(decoded);
+    expect(openBitmaps()).toEqual([]);
+  });
+
+  it("closes the bitmap of a decode that ends after its asset was replaced by one of the same id", async () => {
+    const blob = photo();
+    const old = await store.prepare(blob, { id: "same" });
+    store.replaceAll([old]);
+    const again = await store.prepare(photo(), { id: "same" });
+    const stale = store.display("same");
+    // The decode is on its way when the same file takes its place again.
+    await tick();
+    store.replaceAll([again]);
+
+    await expect(stale).rejects.toThrow("unknown asset");
+    expect(openBitmaps()).toEqual([]);
+    const fresh = await store.display("same");
+    expect(openBitmaps()).toEqual([fresh]);
   });
 });

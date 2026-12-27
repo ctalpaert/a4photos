@@ -6,9 +6,9 @@
 <template>
   <div class="photo-tray" :class="{ 'photo-tray--docked': draggable }">
     <template v-if="library.photos.length > 0">
-      <p class="photo-tray__hint text-caption text-grey-7">{{
-        draggable ? t("photos.hint.docked") : t("photos.hint.dialog")
-      }}</p>
+      <p class="photo-tray__hint text-caption text-grey-7">
+        {{ draggable ? t("photos.hint.docked") : t("photos.hint.dialog") }}
+      </p>
       <ul class="photo-tray__grid">
         <PhotoTile
           v-for="photo in library.photos"
@@ -35,7 +35,11 @@ import { useQuasar } from "quasar";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
+import { useNotify } from "@/composables/use-notify";
 import { photoDrag, usePhotoDrag } from "@/composables/use-photo-drag";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
+import { useDocumentStore } from "@/stores/document";
+import { useEditorUiStore } from "@/stores/editor-ui";
 import { useLibraryStore } from "@/stores/library";
 import type { TrayPhoto } from "@/stores/library";
 
@@ -47,13 +51,32 @@ const props = defineProps<{
 }>();
 
 const $q = useQuasar();
+const notify = useNotify();
 const { t } = useI18n();
+const documentStore = useDocumentStore();
+const editorUi = useEditorUiStore();
 const library = useLibraryStore();
+
+/** The page shown has as many items as a file may hold. */
+function tellPageFull(): void {
+  notify({
+    type: "info",
+    message: t("editor.limits.items", { max: PROJECT_LIMITS.itemsPerPage })
+  });
+}
 
 const drag = usePhotoDrag({
   enabled: () => props.draggable,
   onDrop(assetId, client) {
-    library.placeAtClient(assetId, client);
+    // A drop outside the work area adds nothing and says nothing: that is
+    // how a drag is given up.
+    if (editorUi.pageFromClient(client) === null) return;
+    if (
+      library.placeAtClient(assetId, client) === null &&
+      !documentStore.canAddItem
+    ) {
+      tellPageFull();
+    }
   }
 });
 
@@ -64,9 +87,9 @@ const draggedId = computed(() => photoDrag.value?.assetId ?? null);
 function place(photo: TrayPhoto): void {
   // The click that ends a drag: the photo was dropped, or the drag given up.
   if (drag.consumeClick()) return;
-  if (library.place(photo.asset.id) === null) {
-    $q.notify({ type: "negative", message: t("editor.errors.addPhoto") });
-  }
+  if (library.place(photo.asset.id) !== null) return;
+  if (!documentStore.canAddItem) tellPageFull();
+  else notify({ type: "negative", message: t("editor.errors.addPhoto") });
 }
 
 function remove(photo: TrayPhoto): void {
@@ -79,7 +102,9 @@ function remove(photo: TrayPhoto): void {
 <style scoped lang="scss">
 .photo-tray {
   flex: 1 1 0;
-  min-height: 0;
+  // A row of photos and the start of the next one, which shows there are
+  // more: under it, the panel scrolls rather than the tray shrinks.
+  min-height: 132px;
   overflow-y: auto;
   // The end of the tray does not go on scrolling what is behind a dialog.
   overscroll-behavior: contain;

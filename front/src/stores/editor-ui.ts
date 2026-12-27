@@ -21,6 +21,9 @@ export interface CanvasBridge {
   containsClient(client: Point): boolean;
 }
 
+/** What the user wants done with changes that are in no file. */
+export type UnsavedChoice = "save" | "discard" | "cancel";
+
 export const useEditorUiStore = defineStore("editor-ui", () => {
   const documentStore = useDocumentStore();
 
@@ -37,6 +40,15 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
   const photoDialogOpen = ref(false);
 
   const canvasBridge = shallowRef<CanvasBridge | null>(null);
+
+  /**
+   * The user is being asked what becomes of the changes that are in no file,
+   * before the document is replaced. Asked here and not by a component: the
+   * question is put by whichever bar, menu or key started the action, and
+   * answered by the one dialog of the editor.
+   */
+  const unsavedPrompt = ref(false);
+  let answerPrompt: ((choice: UnsavedChoice) => void) | null = null;
 
   function hasType(id: string, type: Item["type"]): boolean {
     return documentStore.currentPage.items.some(
@@ -85,6 +97,27 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
 
   function closePhotoDialog(): void {
     photoDialogOpen.value = false;
+  }
+
+  /**
+   * Asks what to do with the unsaved changes. A second question while one
+   * is open is answered "cancel": it comes from a second press of the action
+   * that is already waiting.
+   */
+  function askUnsaved(): Promise<UnsavedChoice> {
+    if (answerPrompt) return Promise.resolve("cancel");
+    unsavedPrompt.value = true;
+    return new Promise(resolve => {
+      answerPrompt = resolve;
+    });
+  }
+
+  /** The answer of the dialog; does nothing when no question is open. */
+  function answerUnsaved(choice: UnsavedChoice): void {
+    const answer = answerPrompt;
+    answerPrompt = null;
+    unsavedPrompt.value = false;
+    answer?.(choice);
   }
 
   /** Called by the canvas when it is mounted, and with null when it leaves. */
@@ -158,6 +191,9 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
     setPhotoPanelDocked,
     openPhotoDialog,
     closePhotoDialog,
+    unsavedPrompt,
+    askUnsaved,
+    answerUnsaved,
     setCanvasBridge,
     pageFromClient,
     settleEdits

@@ -2,6 +2,8 @@
   <div
     v-if="item"
     class="text-format-bar text-grey-8"
+    role="group"
+    :aria-label="t('editor.text.label')"
     :class="{ 'text-format-bar--docked': docked }"
     v-bind="{ [TEXT_FORMAT_CONTROLS_ATTRIBUTE]: '' }"
   >

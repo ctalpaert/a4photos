@@ -3,11 +3,18 @@ import { defineCapacitorConfig } from '@quasar/app-vite/capacitor';
 export default defineCapacitorConfig({
   appId: 'io.github.a4photos',
   appName: 'A4 Photos',
+  // Capacitor's default ("debug") writes every plugin call and its result to
+  // logcat in a debuggable build, which includes the Google access token
+  // returned by GoogleAuthorize. Set it to 'debug' locally, and never commit
+  // it, when the bridge has to be traced.
+  loggingBehavior: 'none',
   plugins: {
     // Routes window.fetch through native HTTP, so the Google Photos image
     // download (Authorization header) is not subject to WebView CORS.
     // Side effect: on Android the CSP connect-src list no longer restricts
-    // where scripts can send requests. To revisit before phase 4.
+    // where scripts can send requests. Accepted: the app runs no script but
+    // its own bundle (script-src 'self'), and the other way to download,
+    // the explicit native call, carries each photo over the bridge as base64.
     CapacitorHttp: { enabled: true },
     SystemBars: {
       // The app has no dark theme: the status and navigation bars lie over

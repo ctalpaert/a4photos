@@ -9,7 +9,7 @@
       type="button"
       class="photo-tile__photo"
       :class="{ 'photo-tile__photo--swipeable': draggable && TRAY_TOUCH_DRAG }"
-      :aria-label="t('photos.tile.place', { name: photo.asset.name })"
+      :aria-label="placeLabel"
       :title="usedLabel"
       @pointerdown="emit('press', $event)"
       @click="emit('place')"
@@ -68,8 +68,19 @@ const usedLabel = computed(() =>
   props.photo.usage > 0 ? t("photos.tile.used", props.photo.usage) : undefined
 );
 
+// A photo can come without a name; a label with a hole in it says nothing.
+const name = computed(() => props.photo.asset.name.trim());
+
+const placeLabel = computed(() =>
+  name.value === ""
+    ? t("photos.tile.placeUnnamed")
+    : t("photos.tile.place", { name: name.value })
+);
+
 const removeLabel = computed(() =>
-  t("photos.tile.remove", { name: props.photo.asset.name })
+  name.value === ""
+    ? t("photos.tile.removeUnnamed")
+    : t("photos.tile.remove", { name: name.value })
 );
 </script>
 

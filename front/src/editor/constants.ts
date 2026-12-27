@@ -67,9 +67,29 @@ export const DISPLAY_RETRY_DELAYS_MS: readonly number[] = [1000, 3000, 10000];
 export const MAX_TRAY_PHOTOS = 100;
 
 /**
+ * Long side of an A4 page at 300 dpi, the most a page can show of a photo.
+ * A Google Photos download is capped to it, and so is a device photo that
+ * has to be reduced (IMPORT_REDUCE_ABOVE_PIXELS); a format converted for
+ * the web view is halved only while its long side stays at or above it.
+ */
+export const IMPORT_LONG_SIDE_PX = 3508;
+/**
+ * A device photo with more pixels than this is reduced at import: decoded
+ * in full, a 50 megapixel photo takes 200 MB, more than a web view on a
+ * phone can be counted on to give.
+ */
+export const IMPORT_REDUCE_ABOVE_PIXELS = 20_000_000;
+
+/**
  * How far a pointer moves from where it pressed a tray photo before that is
  * a drag and no longer a tap, by kind of pointer (a pen counts as a mouse).
  */
 export const PHOTO_DRAG_THRESHOLD_PX = { mouse: 6, touch: 12 };
 /** Whether a finger can drag a photo out of the tray; a tap always places it. */
 export const TRAY_TOUCH_DRAG = true;
+
+/** Resolution a page is rendered at for the PDF and for printing. */
+export const EXPORT_DPI = 300;
+/** An A4 page comes out at 2480 x 3508 pixels. */
+export const EXPORT_PIXELS_PER_MM = EXPORT_DPI / 25.4;
+export const EXPORT_JPEG_QUALITY = 0.92;

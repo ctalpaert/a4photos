@@ -2,12 +2,17 @@ import { computed } from "vue";
 import type { ComputedRef } from "vue";
 import { useI18n } from "vue-i18n";
 
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import { actionState } from "@/editor/toolbar";
 import type { ActionContext, ToolbarActionKey } from "@/editor/toolbar";
 import { useDocumentStore } from "@/stores/document";
 import { useEditorUiStore } from "@/stores/editor-ui";
 import { useLibraryStore } from "@/stores/library";
+import { useProjectStore } from "@/stores/project";
 import { useViewStore } from "@/stores/view";
+
+import { useNotify } from "./use-notify";
+import { useProjectActions } from "./use-project-actions";
 
 export interface ToolbarAction {
   key: ToolbarActionKey;
@@ -18,11 +23,14 @@ export interface ToolbarAction {
   busy: boolean;
   /** State of a toggle; null for a plain action. */
   pressed: boolean | null;
+  /**
+   * The action has something waiting for the user: Save, while the document
+   * has changes that are in no file. Shown as a dot, never as a reason to
+   * disable anything.
+   */
+  attention: boolean;
   run: () => void;
 }
-
-/** An action shown before the phase that makes it work: always disabled. */
-function notAvailableYet(): void {}
 
 /**
  * Every action of the editor bars, whichever bar or menu shows it: the
@@ -32,9 +40,12 @@ export function useEditorActions(): ComputedRef<
   Record<ToolbarActionKey, ToolbarAction>
 > {
   const { t } = useI18n();
+  const notify = useNotify();
   const documentStore = useDocumentStore();
   const editorUi = useEditorUiStore();
   const library = useLibraryStore();
+  const project = useProjectStore();
+  const projectActions = useProjectActions();
   const view = useViewStore();
 
   function onSelection(run: (id: string) => void): () => void {
@@ -50,12 +61,40 @@ export function useEditorActions(): ComputedRef<
   }
 
   function addText(): void {
+    // Its button stays enabled on a full page, to say why nothing is added.
+    if (!documentStore.canAddItem) {
+      notify({
+        type: "info",
+        message: t("editor.limits.items", { max: PROJECT_LIMITS.itemsPerPage })
+      });
+      return;
+    }
     // Adding an item selects it: what was being edited is ended first.
     editorUi.settleEdits();
     // The new text goes around the middle of the page, which a zoomed view
     // may not show.
     view.zoomToFit();
     documentStore.addText(t("editor.text.defaultText"));
+  }
+
+  /**
+   * Right after the page shown and in its orientation: a document mostly
+   * grows where the user is, with pages of one kind.
+   */
+  function addPage(): void {
+    // Said before anything is settled: nothing changes in a full document.
+    if (!documentStore.canAddPage) {
+      notify({
+        type: "info",
+        message: t("editor.limits.pages", { max: PROJECT_LIMITS.pages })
+      });
+      return;
+    }
+    editorUi.settleEdits();
+    documentStore.addPage(
+      documentStore.currentPage.orientation,
+      documentStore.currentPageIndex + 1
+    );
   }
 
   function toggleOrientation(): void {
@@ -86,7 +125,11 @@ export function useEditorActions(): ComputedRef<
       canUndo: documentStore.canUndo,
       canRedo: documentStore.canRedo,
       pageIndex: documentStore.currentPageIndex,
-      pageCount: documentStore.pageCount
+      pageCount: documentStore.pageCount,
+      projectBusy: project.busy,
+      canReplaceDocument: project.canReplace,
+      canAddPage: documentStore.canAddPage,
+      canAddItem: documentStore.canAddItem
     };
     const landscape = documentStore.currentPage.orientation === "landscape";
 
@@ -95,9 +138,18 @@ export function useEditorActions(): ComputedRef<
       icon: string,
       label: string,
       run: () => void,
-      busy = false
+      busy = false,
+      attention = false
     ): ToolbarAction {
-      return { key, icon, label, busy, run, ...actionState(key, context) };
+      return {
+        key,
+        icon,
+        label,
+        busy,
+        attention,
+        run,
+        ...actionState(key, context)
+      };
     }
 
     return {
@@ -107,26 +159,47 @@ export function useEditorActions(): ComputedRef<
         t("editor.toolbar.photos"),
         editorUi.openPhotoDialog,
         // An import goes on when the dialog is closed: the button shows it.
-        library.busy
+        // Not `library.busy`, which is also true while the library is
+        // locked by a document being opened: that is no import.
+        library.progress !== null
       ),
+      // Not the icon of "add a page" with another name: a new document
+      // replaces the one that is open.
+      new: action(
+        "new",
+        "insert_drive_file",
+        t("editor.toolbar.new"),
+        () => void projectActions.newDocument()
+      ),
+      // Open, Save and Export are called from the click itself, with nothing
+      // awaited before: a browser only shows its file dialog there.
       open: action(
         "open",
         "folder_open",
         t("editor.toolbar.open"),
-        notAvailableYet
+        () => void projectActions.open()
       ),
-      save: action("save", "save", t("editor.toolbar.save"), notAvailableYet),
+      save: action(
+        "save",
+        "save",
+        t("editor.toolbar.save"),
+        () => void projectActions.save(),
+        project.progress?.activity === "saving",
+        project.dirty
+      ),
       exportPdf: action(
         "exportPdf",
         "picture_as_pdf",
         t("editor.toolbar.exportPdf"),
-        notAvailableYet
+        () => void projectActions.exportPdf(),
+        project.progress?.activity === "exporting"
       ),
       print: action(
         "print",
         "print",
         t("editor.toolbar.print"),
-        notAvailableYet
+        () => void projectActions.print(),
+        project.progress?.activity === "printing"
       ),
       undo: action(
         "undo",
@@ -208,19 +281,7 @@ export function useEditorActions(): ComputedRef<
           documentStore.goToPage(documentStore.currentPageIndex + 1)
         )
       ),
-      // Right after the page shown and in its orientation: a document mostly
-      // grows where the user is, with pages of one kind.
-      addPage: action(
-        "addPage",
-        "note_add",
-        t("editor.pages.add"),
-        onPages(() =>
-          documentStore.addPage(
-            documentStore.currentPage.orientation,
-            documentStore.currentPageIndex + 1
-          )
-        )
-      )
+      addPage: action("addPage", "note_add", t("editor.pages.add"), addPage)
     };
   });
 }

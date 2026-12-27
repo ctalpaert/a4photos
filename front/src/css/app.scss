@@ -34,3 +34,50 @@ body {
 .photo-dialog .q-dialog__backdrop {
   background: #fff;
 }
+
+// Keyboard focus, and only it (touch and mouse leave things as they are):
+// the ring of the photo tiles. Quasar's own mark is the colour of the button
+// at 22 % opacity, about 1.4:1 on the white bar.
+.q-btn:focus-visible,
+.q-item.q-focusable:focus-visible {
+  outline: 2px solid $primary;
+  outline-offset: 2px;
+}
+
+// Clear of the fill of a primary button, which has the colour of the ring.
+.q-btn--unelevated.bg-primary:focus-visible {
+  outline-offset: 3px;
+}
+
+// A menu clips what is outside its entries: the ring is drawn inside them.
+.q-menu .q-item.q-focusable:focus-visible {
+  outline-offset: -2px;
+}
+
+// The buttons of a notice are written as the other buttons of the app are:
+// the one that closes it is added by Quasar, which would put it in capitals
+// beside a "Save" or a "Reconnect" that is not.
+.q-notification .q-btn {
+  text-transform: none;
+}
+
+// Quasar writes them in the primary blue, whatever the notice: 1.4:1 on the
+// red of an error, 2.7:1 on the yellow of a warning. They take the colour of
+// the message instead (white, dark on a warning), and so does their ring.
+.q-notification .q-notification__actions {
+  color: inherit;
+}
+
+.q-notification .q-btn:focus-visible {
+  outline-color: currentColor;
+}
+
+// "Remove animations" in the Android settings: dialogs, menus and the
+// full-screen photo dialog open and close at once. Quasar's transitions read
+// this variable; 1 ms and not 0, so that the end of the transition still
+// fires. Spinners and progress bars keep running: they say that work goes on.
+@media (prefers-reduced-motion: reduce) {
+  * {
+    --q-transition-duration: 1ms !important;
+  }
+}

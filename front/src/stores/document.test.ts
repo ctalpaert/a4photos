@@ -4,6 +4,7 @@ import { watch } from "vue";
 
 import { GRID_STEP_MM, HISTORY_LIMIT } from "@/editor/constants";
 import { itemBounds, ptToMm } from "@/editor/geometry";
+import { PROJECT_LIMITS } from "@/editor/project-schema";
 import type { Item, PhotoItem, Project, TextItem } from "@/editor/types";
 
 import { useDocumentStore } from "./document";
@@ -958,6 +959,37 @@ describe("serialisation", () => {
   });
 });
 
+describe("isEmpty", () => {
+  it("is true for a new document", () => {
+    expect(store.isEmpty).toBe(true);
+  });
+
+  it("follows the first item, and its undo", () => {
+    store.addText("Hello");
+    expect(store.isEmpty).toBe(false);
+    store.undo();
+    expect(store.isEmpty).toBe(true);
+    store.redo();
+    expect(store.isEmpty).toBe(false);
+  });
+
+  it("counts the items of every page, not only of the one shown", () => {
+    store.addText("Hello");
+    store.addPage();
+    expect(store.currentPage.items).toEqual([]);
+    expect(store.isEmpty).toBe(false);
+  });
+
+  it("is true again once the last item is deleted, whatever the pages", () => {
+    const id = store.addText("Hello");
+    store.addPage();
+    store.goToPage(0);
+    store.removeItem(id);
+    expect(store.pageCount).toBe(2);
+    expect(store.isEmpty).toBe(true);
+  });
+});
+
 describe("pageCount", () => {
   it("follows addPage, removePage, undo and redo", () => {
     expect(store.pageCount).toBe(1);
@@ -1464,5 +1496,274 @@ describe("the current page while the pages change", () => {
     expect(store.currentPageIndex).toBe(0);
     expect(store.currentPage.id).toBe("only");
     expect(seen.at(-1)).toBe("only");
+  });
+});
+
+describe("loadProject options", () => {
+  const project: Project = {
+    version: 1,
+    pages: [
+      { id: "one", orientation: "portrait", items: [] },
+      { id: "two", orientation: "landscape", items: [] },
+      { id: "three", orientation: "portrait", items: [] }
+    ]
+  };
+
+  it("shows the page asked for", () => {
+    store.loadProject(project, { pageIndex: 1 });
+    expect(store.currentPageIndex).toBe(1);
+    expect(store.currentPage.id).toBe("two");
+    expect(store.currentPage.orientation).toBe("landscape");
+  });
+
+  it.each([
+    [-1, 0],
+    [3, 2],
+    [99, 2],
+    [1.7, 1],
+    [Number.NaN, 0],
+    [Number.POSITIVE_INFINITY, 0]
+  ])("brings the page %s back into the document", (asked, shown) => {
+    store.loadProject(project, { pageIndex: asked });
+    expect(store.currentPageIndex).toBe(shown);
+  });
+
+  it("shows the only page of a project without pages, whatever is asked", () => {
+    store.loadProject({ version: 1, pages: [] }, { pageIndex: 4 });
+    expect(store.currentPageIndex).toBe(0);
+    expect(store.pages).toHaveLength(1);
+  });
+});
+
+describe("revision", () => {
+  it("is bumped by a step, undo, redo and a load", () => {
+    const start = store.revision;
+    const id = store.addText("Hello");
+    expect(store.revision).toBe(start + 1);
+    store.undo();
+    expect(store.revision).toBe(start + 2);
+    store.redo();
+    expect(store.revision).toBe(start + 3);
+    store.loadProject(store.toProject());
+    expect(store.revision).toBe(start + 4);
+    expect(id).not.toBe("");
+  });
+
+  it("is left alone by what is not a change of the user's to the pages", () => {
+    const id = store.addText("Hello");
+    store.addPage();
+    store.goToPage(0);
+    const before = store.revision;
+
+    store.updateItem(id, { x: 10 }, { transient: true });
+    store.discardTransient();
+    store.updateItem(id, { height: 30 }, { derived: true });
+    store.select(id);
+    store.select(null);
+    store.goToPage(1);
+    store.goToPage(0);
+    // Nothing to record, nothing to undo twice.
+    store.commit();
+    store.updateItem(id, { x: store.currentPage.items[0]?.x ?? 0 });
+    store.redo();
+    store.markSaved();
+
+    expect(store.revision).toBe(before);
+  });
+
+  it("is bumped once when a gesture is committed", () => {
+    const id = store.addText("Hello");
+    const before = store.revision;
+    store.updateItem(id, { x: 10 }, { transient: true });
+    store.updateItem(id, { x: 20 }, { transient: true });
+    expect(store.revision).toBe(before);
+    store.commit();
+    expect(store.revision).toBe(before + 1);
+  });
+});
+
+describe("the limits of a file", () => {
+  it("adds no page to a document that has as many as a file may hold", () => {
+    for (let count = 1; count < PROJECT_LIMITS.pages; count++) store.addPage();
+    expect(store.pageCount).toBe(PROJECT_LIMITS.pages);
+    expect(store.canAddPage).toBe(false);
+    const revision = store.revision;
+    const shown = store.currentPageIndex;
+
+    store.addPage("landscape", 0);
+
+    expect(store.pageCount).toBe(PROJECT_LIMITS.pages);
+    expect(store.currentPageIndex).toBe(shown);
+    expect(store.revision).toBe(revision);
+
+    store.removePage(0);
+    expect(store.canAddPage).toBe(true);
+  });
+
+  it("tells when the page shown is full, and refuses an item then", () => {
+    for (let count = 0; count < PROJECT_LIMITS.itemsPerPage; count++) {
+      store.addText("x");
+    }
+    expect(store.canAddItem).toBe(false);
+    expect(() => store.addText("one too many")).toThrow();
+    expect(() => store.addPhoto("asset-1", 100, 100)).toThrow();
+    expect(store.currentPage.items).toHaveLength(PROJECT_LIMITS.itemsPerPage);
+
+    // The limit is the one of a page.
+    store.addPage();
+    expect(store.canAddItem).toBe(true);
+  });
+
+  it("cuts a text longer than a file may hold", () => {
+    const id = store.addText("Hello");
+    store.updateItem(id, { text: "x".repeat(PROJECT_LIMITS.textLength + 5) });
+    const text = item(id);
+    expect(text.type === "text" && text.text.length).toBe(
+      PROJECT_LIMITS.textLength
+    );
+  });
+});
+
+describe("modified", () => {
+  it("is true after markUnsaved, whatever the pages, until the next save", () => {
+    store.addText("Hello");
+    store.markSaved();
+    expect(store.modified).toBe(false);
+
+    store.markUnsaved();
+    expect(store.modified).toBe(true);
+    // No page is the saved one any more: undo does not make it clean.
+    store.undo();
+    expect(store.modified).toBe(true);
+
+    store.markSaved();
+    expect(store.modified).toBe(false);
+  });
+
+  it("is false for a new document and for a loaded one", () => {
+    expect(store.modified).toBe(false);
+    store.addText("Hello");
+    expect(store.modified).toBe(true);
+    store.loadProject(store.toProject());
+    expect(store.modified).toBe(false);
+  });
+
+  it("follows undo and redo back to the saved pages and away from them", () => {
+    const id = store.addText("Hello");
+    store.markSaved();
+    expect(store.modified).toBe(false);
+
+    store.updateItem(id, { bold: true });
+    expect(store.modified).toBe(true);
+    store.undo();
+    expect(store.modified).toBe(false);
+    store.undo();
+    expect(store.modified).toBe(true);
+    store.redo();
+    expect(store.modified).toBe(false);
+    store.redo();
+    expect(store.modified).toBe(true);
+  });
+
+  it("is not set by a change that is made and unmade by hand", () => {
+    const id = store.addText("Hello");
+    store.markSaved();
+    store.updateItem(id, { bold: true });
+    store.updateItem(id, { bold: false });
+    expect(store.modified).toBe(false);
+  });
+
+  it("ignores the selection, the page shown and a gesture until it is committed", () => {
+    const id = store.addText("Hello");
+    store.addPage();
+    store.markSaved();
+
+    store.goToPage(0);
+    store.select(id);
+    store.updateItem(id, { x: 10 }, { transient: true });
+    expect(store.modified).toBe(false);
+    store.commit();
+    expect(store.modified).toBe(true);
+  });
+
+  it("is not set by a derived value written into a saved document", () => {
+    const id = store.addText("Hello");
+    store.loadProject(store.toProject());
+    // The canvas measures the text it has just been given.
+    store.updateItem(id, { height: 30 }, { derived: true });
+
+    expect(item(id).height).toBe(30);
+    expect(store.modified).toBe(false);
+    // The measured height is part of the saved state from then on.
+    store.updateItem(id, { bold: true });
+    store.undo();
+    expect(item(id).height).toBe(30);
+    expect(store.modified).toBe(false);
+  });
+
+  it("stays set when a derived value is written into a modified document", () => {
+    const id = store.addText("Hello");
+    store.markSaved();
+    store.updateItem(id, { bold: true });
+    store.updateItem(id, { height: 30 }, { derived: true });
+    expect(store.modified).toBe(true);
+
+    // The saved pages are still those of before the change.
+    store.undo();
+    expect(store.modified).toBe(false);
+  });
+
+  it("is set by a derived value that comes during a gesture, once committed", () => {
+    const id = store.addText("Hello");
+    store.markSaved();
+    store.updateItem(id, { width: 40 }, { transient: true });
+    store.updateItem(id, { height: 30 }, { derived: true });
+    expect(store.modified).toBe(false);
+    store.commit();
+    expect(store.modified).toBe(true);
+  });
+
+  it("stays set for a document loaded as modified, until it is saved", () => {
+    const id = store.addText("Hello");
+    store.loadProject(store.toProject(), { modified: true });
+    expect(store.modified).toBe(true);
+    expect(store.canUndo).toBe(false);
+
+    // No state is known to be the saved one.
+    store.updateItem(id, { height: 30 }, { derived: true });
+    store.updateItem(id, { bold: true });
+    store.undo();
+    expect(store.modified).toBe(true);
+
+    store.markSaved();
+    expect(store.modified).toBe(false);
+    store.redo();
+    expect(store.modified).toBe(true);
+  });
+
+  it("takes the pages that were written as the saved ones", () => {
+    const id = store.addText("Hello");
+    const written = store.toProject().pages;
+    // The save took a while, and the document went on changing.
+    store.updateItem(id, { bold: true });
+    store.markSaved(written);
+
+    expect(store.modified).toBe(true);
+    store.undo();
+    expect(store.modified).toBe(false);
+  });
+
+  it("is reactive", () => {
+    const seen: boolean[] = [];
+    const stop = watch(
+      () => store.modified,
+      value => seen.push(value),
+      { flush: "sync" }
+    );
+    store.addText("Hello");
+    store.markSaved();
+    store.undo();
+    stop();
+    expect(seen).toEqual([true, false, true]);
   });
 });
