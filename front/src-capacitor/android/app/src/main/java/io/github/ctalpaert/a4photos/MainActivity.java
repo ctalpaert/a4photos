@@ -1,4 +1,4 @@
-package io.github.a4photos;
+package io.github.ctalpaert.a4photos;
 
 import android.os.Bundle;
 import android.webkit.WebSettings;

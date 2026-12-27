@@ -49,7 +49,7 @@ Always pass `--debug` for now: a release build is unsigned and cannot be install
 ### Google sign-in on Android
 
 The Google Cloud project needs an OAuth client of type "Android" with package
-name `io.github.a4photos` and the SHA-1 of the keystore that signs the installed
+name `io.github.ctalpaert.a4photos` and the SHA-1 of the keystore that signs the installed
 build. For debug builds:
 
 ```bash

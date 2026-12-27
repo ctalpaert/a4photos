@@ -1,7 +1,7 @@
 import { defineCapacitorConfig } from '@quasar/app-vite/capacitor';
 
 export default defineCapacitorConfig({
-  appId: 'io.github.a4photos',
+  appId: 'io.github.ctalpaert.a4photos',
   appName: 'A4 Photos',
   // Capacitor's default ("debug") writes every plugin call and its result to
   // logcat in a debuggable build, which includes the Google access token
