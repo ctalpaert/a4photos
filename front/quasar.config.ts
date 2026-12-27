@@ -1,7 +1,15 @@
 // Configuration for your app
 // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file
 
+import { readFileSync } from "node:fs";
+
 import { defineConfig } from "#q-app";
+
+// The single source of the app version: package.json. Gradle reads the same
+// two fields for the Android versionName and versionCode.
+const packageJson = JSON.parse(
+  readFileSync(new URL("./package.json", import.meta.url), "utf8")
+) as { version: string; a4photos: { versionCode: number } };
 
 export default defineConfig(ctx => {
   return {
@@ -49,7 +57,11 @@ export default defineConfig(ctx => {
       // vueRouterBase,
 
       // publicPath: '/',
-      // define: {},
+      // Read by src/config/app-version.ts (vitest.config.ts defines the same).
+      define: {
+        __APP_VERSION_NAME__: JSON.stringify(packageJson.version),
+        __APP_VERSION_CODE__: JSON.stringify(packageJson.a4photos.versionCode)
+      },
       // defineEnv: {}
       // ignorePublicFolder: true,
       // minify: false,

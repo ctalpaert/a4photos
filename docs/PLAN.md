@@ -574,6 +574,20 @@ Décisions du propriétaire (27 décembre 2026) :
   « Obtenir l'application ») et si les tablettes sont validées (non mentionnées aujourd'hui).
   À vérifier sur le Pixel en français : le chemin « Applications > A4 Photos > Espace de stockage >
   Effacer les données » cité dans la politique.
+- **Site en ligne et vérifié (27 décembre 2026)** : `https://ctalpaert.github.io/a4photos/` répond ;
+  la console Google Cloud a accepté `ctalpaert.github.io` comme domaine autorisé (écran « Branding »
+  enregistré sans erreur) ; la propriété « URL prefix » `https://ctalpaert.github.io/a4photos/` est
+  vérifiée dans la Search Console par le fichier `site/google0c66eacca1660feb.html`, **à ne jamais
+  supprimer** (Google le recontrôle). Reste à passer : la vérification de l'image de marque OAuth.
+- **Version release prête à fabriquer (27 décembre 2026)** : signature par une clé d'envoi lue dans
+  `~/.a4photos/upload-keystore.properties` (hors dépôt, à créer par le propriétaire) ; version 1.0.0,
+  numéro d'envoi 1, définis dans `front/package.json` ; script `yarn release:android`
+  (`front/scripts/release-android.sh`) qui lance les contrôles, fabrique l'AAB et l'APK et vérifie
+  le résultat (identifiant, version, non débogable, sauvegarde coupée, aides de développement absentes,
+  signé par la clé d'envoi) ; mode d'emploi dans `front/README.md`, section « Release build ».
+  Chaîne essayée de bout en bout avec une clé jetable : AAB de 7,9 Mo. 2050 tests.
+  Non fait : aucune version release n'a encore tourné sur un appareil. Relevé pour plus tard :
+  90 langues déclarées, 72 polices `.woff` en double (1,6 Mo), R8 désactivé.
 - **Le logo est conservé tel quel** (quatre couleurs), malgré la recommandation de changer la palette.
   Risque accepté : refus pour ressemblance avec Google côté Play ou côté vérification OAuth, qui
   imposerait alors un nouveau logo, de nouveaux visuels et un nouvel examen.

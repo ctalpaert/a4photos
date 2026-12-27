@@ -27,3 +27,11 @@ node_modules
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Signing keys and their passwords (they live outside the repository, see
+# "Release build" in README.md) and the release artefacts
+*.jks
+*.keystore
+*.p12
+*keystore.properties
+/dist/release

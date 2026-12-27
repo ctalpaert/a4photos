@@ -2,3 +2,23 @@ credentials
 devices.sh
 install-*.sh
 .DS_Store
+
+# Signing keys and their passwords never belong in this repository: the upload
+# keystore and its properties file live in ~/.a4photos (see front/README.md).
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*keystore.properties
+*.jks.*
+*.keystore.*
+*.bks
+*.pepk
+key.properties
+*signing*.properties
+secrets.properties
+
+# Built Android packages
+*.apk
+*.aab

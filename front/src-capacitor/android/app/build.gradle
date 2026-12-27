@@ -1,4 +1,67 @@
+import groovy.json.JsonSlurper
+
 apply plugin: 'com.android.application'
+
+// ---------------------------------------------------------------------------
+// Version: the single source is front/package.json.
+//   "version"              -> versionName (MAJOR.MINOR.PATCH)
+//   "a4photos.versionCode" -> versionCode (positive integer, raised for every
+//                             upload to Google Play)
+// ---------------------------------------------------------------------------
+def packageJsonFile = file('../../../package.json')
+if (!packageJsonFile.isFile()) {
+    throw new GradleException("A4 Photos: ${packageJsonFile} not found; the app version is read from it.")
+}
+def packageJson
+try {
+    packageJson = new JsonSlurper().parse(packageJsonFile)
+} catch (Exception e) {
+    throw new GradleException("A4 Photos: ${packageJsonFile} is not valid JSON (${e.message}).")
+}
+def appVersionName = packageJson.version
+if (!(appVersionName instanceof String) || !(appVersionName ==~ /(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)/)) {
+    throw new GradleException("A4 Photos: \"version\" in ${packageJsonFile} must be MAJOR.MINOR.PATCH (for example 1.0.0), found: ${appVersionName}")
+}
+def appVersionCode = packageJson.a4photos instanceof Map ? packageJson.a4photos.versionCode : null
+// 2100000000 is the highest versionCode Google Play accepts.
+if (!(appVersionCode instanceof Integer) || appVersionCode < 1 || appVersionCode > 2100000000) {
+    throw new GradleException("A4 Photos: \"a4photos.versionCode\" in ${packageJsonFile} must be a positive integer, found: ${appVersionCode}")
+}
+
+// ---------------------------------------------------------------------------
+// Release signing: the upload key and its passwords live OUTSIDE the
+// repository. A properties file names them (see "Release build" in
+// front/README.md):
+//   storeFile=/absolute/path/to/upload-keystore.jks
+//   storePassword=...
+//   keyAlias=...
+//   keyPassword=...   (optional: the key has the keystore password without it,
+//                      which is what keytool creates)
+// Without that file, debug builds and every other task work as usual; only
+// the tasks that package a release fail, before anything is built.
+// ---------------------------------------------------------------------------
+def keystorePropertiesPath = System.getenv('A4PHOTOS_KEYSTORE_PROPERTIES') ?:
+        "${System.getProperty('user.home')}/.a4photos/upload-keystore.properties"
+def keystorePropertiesFile = new File(keystorePropertiesPath)
+def releaseSigningHelp = 'See "Release build" in front/README.md.'
+// Null when a release can be signed, otherwise the sentence to fail with.
+def releaseSigningProblem = null
+def keystoreProperties = new Properties()
+if (!keystorePropertiesFile.isFile()) {
+    releaseSigningProblem = "the upload keystore properties file ${keystorePropertiesFile} is missing."
+} else {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+    def missingKeys = ['storeFile', 'storePassword', 'keyAlias'].findAll {
+        !keystoreProperties.getProperty(it)?.trim()
+    }
+    if (missingKeys) {
+        releaseSigningProblem = "${keystorePropertiesFile} has no value for: ${missingKeys.join(', ')}."
+    } else if (!new File(keystoreProperties.getProperty('storeFile').trim()).isAbsolute()) {
+        releaseSigningProblem = "storeFile in ${keystorePropertiesFile} must be an absolute path."
+    } else if (!new File(keystoreProperties.getProperty('storeFile').trim()).isFile()) {
+        releaseSigningProblem = "the upload keystore ${keystoreProperties.getProperty('storeFile').trim()} named by ${keystorePropertiesFile} does not exist."
+    }
+}
 
 android {
     namespace = "io.github.ctalpaert.a4photos"
@@ -7,8 +70,8 @@ android {
         applicationId "io.github.ctalpaert.a4photos"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +79,35 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseSigningProblem == null) {
+            release {
+                storeFile file(keystoreProperties.getProperty('storeFile').trim())
+                storePassword keystoreProperties.getProperty('storePassword')
+                keyAlias keystoreProperties.getProperty('keyAlias').trim()
+                keyPassword keystoreProperties.getProperty('keyPassword') ?: keystoreProperties.getProperty('storePassword')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releaseSigningProblem == null) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+// Refuses to package a release that could not be signed, as soon as the task
+// graph is known: nothing has been built yet.
+if (releaseSigningProblem != null) {
+    def releasePackagingTasks = ['assembleRelease', 'bundleRelease', 'packageRelease',
+                                 'packageReleaseBundle', 'signReleaseBundle'] as Set
+    gradle.taskGraph.whenReady { graph ->
+        if (graph.allTasks.any { it.project == project && releasePackagingTasks.contains(it.name) }) {
+            throw new GradleException("A4 Photos: cannot build a signed release: ${releaseSigningProblem} ${releaseSigningHelp}")
         }
     }
 }
