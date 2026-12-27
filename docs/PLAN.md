@@ -543,6 +543,10 @@ Décisions du propriétaire en attente :
 - Les testeurs ne doivent recevoir que des versions « release » (une version de debug montre « Photo de test »).
 
 ### 8. Publication
+**État au 27 décembre 2026 : préparation rédigée dans `docs/PUBLICATION.md` (chemin critique, décisions,
+étapes dans les consoles, travail dans le dépôt, brouillons de textes). Rien n'est encore modifié ni créé ;
+en attente des décisions du propriétaire.**
+
 - Vérification de l'écran de consentement OAuth (politique de confidentialité
   et page d'accueil publiques).
 - Play Console : fiche en anglais et français, sécurité des données,
