@@ -547,6 +547,37 @@ Décisions du propriétaire en attente :
 étapes dans les consoles, travail dans le dépôt, brouillons de textes). Rien n'est encore modifié ni créé ;
 en attente des décisions du propriétaire.**
 
+Décisions du propriétaire (27 décembre 2026) :
+- **Sauvegarde Android coupée** : `allowBackup="false"`, plus `data_extraction_rules.xml` et
+  `backup_rules.xml` qui excluent tout de la sauvegarde cloud et du transfert entre appareils.
+  Raisons : les textes disent que les photos restent sur l'appareil ; la sauvegarde automatique est
+  limitée à 25 Mo ; le formulaire « sécurité des données » reste simple. Les documents se conservent
+  par les fichiers `.a4p`.
+- **Identifiant de l'app : `io.github.ctalpaert.a4photos`** (remplace `io.github.a4photos`, qui ne
+  correspondait à aucun compte GitHub du propriétaire). Identifiant Capacitor, `applicationId`,
+  espace de noms et paquet Java renommés. Conséquences : Android y voit une autre app (l'ancienne
+  reste installée à côté, avec son enregistrement automatique, jusqu'à ce qu'on la désinstalle) ;
+  le client OAuth Android de Google Cloud doit être recréé avec le nouveau nom de paquet, sinon
+  Google Photos échoue sur Android. Les mentions plus anciennes de `io.github.a4photos` dans ce
+  document sont historiques.
+- **Site public : on tente GitHub Pages sous `ctalpaert.github.io` d'abord**, sans acheter de domaine.
+  Si la console Google Cloud refuse cette adresse pour la vérification OAuth, achat d'un domaine
+  branché sur GitHub Pages.
+- Nouvel identifiant et coupure de la sauvegarde : **validés sur le Pixel par le propriétaire le
+  27 décembre 2026** (ancienne app désinstallée) ; Chromebook à faire.
+- **Contact public : `ctalpaert@gmail.com`** ; éditeur affiché : Cédric Talpaert, particulier établi en Suisse.
+- **Site écrit le 27 décembre 2026** dans `site/` (accueil et politique de confidentialité, anglais et
+  français, sans JavaScript ni ressource externe), publié par `.github/workflows/pages.yml` à
+  `https://ctalpaert.github.io/a4photos/` (politique : `…/a4photos/privacy/`). Chaque affirmation sur
+  l'app a été contrôlée dans le code. Pas encore en ligne : il faut choisir « GitHub Actions » dans
+  Settings > Pages du dépôt, puis commit et push. À revoir quand le lien Google Play existera (ligne
+  « Obtenir l'application ») et si les tablettes sont validées (non mentionnées aujourd'hui).
+  À vérifier sur le Pixel en français : le chemin « Applications > A4 Photos > Espace de stockage >
+  Effacer les données » cité dans la politique.
+- **Le logo est conservé tel quel** (quatre couleurs), malgré la recommandation de changer la palette.
+  Risque accepté : refus pour ressemblance avec Google côté Play ou côté vérification OAuth, qui
+  imposerait alors un nouveau logo, de nouveaux visuels et un nouvel examen.
+
 - Vérification de l'écran de consentement OAuth (politique de confidentialité
   et page d'accueil publiques).
 - Play Console : fiche en anglais et français, sécurité des données,

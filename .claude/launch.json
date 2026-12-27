@@ -4,8 +4,22 @@
     {
       "name": "a4photos-dev",
       "runtimeExecutable": "yarn",
-      "runtimeArgs": ["--cwd", "front", "quasar", "dev"],
+      "runtimeArgs": [
+        "--cwd",
+        "front",
+        "quasar",
+        "dev"
+      ],
       "port": 9000
+    },
+    {
+      "name": "a4photos-site",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "-e",
+        "const h=require('http'),f=require('fs'),p=require('path'),r=p.resolve('site'),t={'.html':'text/html; charset=utf-8','.css':'text/css','.png':'image/png'};h.createServer((q,s)=>{let u=decodeURIComponent(q.url.split('?')[0]);let x=p.join(r,u);if(!x.startsWith(r)){s.writeHead(403);return s.end()}if(f.existsSync(x)&&f.statSync(x).isDirectory())x=p.join(x,'index.html');f.readFile(x,(e,b)=>{if(e){s.writeHead(404);return s.end('not found')}s.writeHead(200,{'Content-Type':t[p.extname(x)]||'application/octet-stream'});s.end(b)})}).listen(9100,'127.0.0.1')"
+      ],
+      "port": 9100
     }
   ]
 }
