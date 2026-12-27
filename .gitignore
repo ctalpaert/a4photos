@@ -1,4 +1,3 @@
 credentials
-install-pixel.sh
-install-chromebook.sh
+install-*.sh
 .DS_Store
