@@ -158,3 +158,30 @@ yarn lint:check
 ```bash
 yarn typecheck
 ```
+
+## Open-source licences
+
+The About dialog lists the third-party software and fonts that ship in the app,
+with their licences. The list is `src/config/third-party-licences.json`, written
+by `scripts/licences.ts` from the installed packages. After adding, removing or
+updating a dependency:
+
+```bash
+yarn licences
+```
+
+and commit the file. The tests fail while it is stale, and a release build
+fails when a package has code in the bundle without being in the list.
+
+After a change of a Gradle dependency, of Capacitor, of one of its plugins or
+of `src-capacitor/android/variables.gradle`, the Android side has to be read
+from Gradle again (the tests say so):
+
+```bash
+JAVA_HOME="$(/usr/libexec/java_home -v 21)" ANDROID_HOME="$HOME/Library/Android/sdk" yarn licences:android
+```
+
+It asks Gradle for the release runtime classpath, reads the notices of the
+open-source software inside the artefacts (Google Play services) from the
+Gradle cache, and writes `scripts/android-runtime-classpath.txt`,
+`scripts/android-embedded-notices.json` and the list. Commit the three files.

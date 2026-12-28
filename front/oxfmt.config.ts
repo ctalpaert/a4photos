@@ -10,7 +10,11 @@ export default defineConfig({
     ".quasar/",
     "src-cordova/",
     "src-capacitor/",
-    "src/router/typed-router.d.ts"
+    "src/router/typed-router.d.ts",
+    // Written by "yarn licences" and "yarn licences:android"
+    // (scripts/licences.ts).
+    "src/config/third-party-licences.json",
+    "scripts/android-embedded-notices.json"
   ],
 
   printWidth: 80,

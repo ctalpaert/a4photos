@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 
 import { defineConfig } from "#q-app";
 
+import { licencesGuard } from "./scripts/licences";
+
 // The single source of the app version: package.json. Gradle reads the same
 // two fields for the Android versionName and versionCode.
 const packageJson = JSON.parse(
@@ -67,7 +69,14 @@ export default defineConfig(ctx => {
       // minify: false,
       // distDir
 
-      // extendViteConf (viteConf) {},
+      // A release build fails when a package has code in the bundle and no
+      // entry in the licence list of the About dialog ("yarn licences"). Not
+      // a debug build, which is not distributed and carries the Vue devtools.
+      extendViteConf(viteConf) {
+        if (ctx.prod && !ctx.debug) {
+          (viteConf.plugins ??= []).push(licencesGuard());
+        }
+      },
       // viteVuePluginOptions: {},
 
       // to write components with JSX/TSX:

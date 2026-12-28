@@ -92,6 +92,17 @@ describe("action registry", () => {
     expect(new Set(all.map(action => action.label)).size).toBe(all.length);
   });
 
+  it("opens the About dialog, even while the project is busy", () => {
+    Object.assign(project, { busy: true, canReplace: false });
+
+    expect(actions.value.about.disable).toBe(false);
+    expect(actions.value.about.label).toBe("editor.toolbar.about");
+    actions.value.about.run();
+
+    expect(editorUi.aboutDialogOpen).toBe(true);
+    expect(documentStore.canUndo).toBe(false);
+  });
+
   it("follows the stores", () => {
     expect(actions.value.undo.disable).toBe(true);
     expect(actions.value.delete.disable).toBe(true);

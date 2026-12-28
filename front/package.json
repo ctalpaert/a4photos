@@ -18,6 +18,8 @@
     "build": "quasar build",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
+    "licences": "node --experimental-strip-types scripts/licences.ts",
+    "licences:android": "node --experimental-strip-types scripts/licences.ts --android",
     "release:android": "bash scripts/release-android.sh",
     "postinstall": "yarn --cwd src-capacitor install --frozen-lockfile && quasar prepare --silent"
   },

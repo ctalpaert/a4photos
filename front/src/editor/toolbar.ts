@@ -26,7 +26,8 @@ export type ToolbarActionKey =
   | "deletePage"
   | "previousPage"
   | "nextPage"
-  | "addPage";
+  | "addPage"
+  | "about";
 
 const PHOTO_GROUP: readonly ToolbarActionKey[] = ["photos"];
 const FILE_GROUP: readonly ToolbarActionKey[] = [
@@ -66,6 +67,13 @@ const PAGE_NAV_ACTIONS: readonly ToolbarActionKey[] = [
   "addPage"
 ];
 
+/**
+ * What is about the app, not the document: always the last entry of the
+ * "more" menu, at every width. It is where Android apps have it, and it
+ * takes no button of the bar.
+ */
+const APP_GROUP: readonly ToolbarActionKey[] = ["about"];
+
 /** What stays in the bar of a phone; the other tools go to the "more" menu. */
 export const COMPACT_BAR_ACTIONS: ReadonlySet<ToolbarActionKey> = new Set([
   "photos",
@@ -78,7 +86,7 @@ export const COMPACT_BAR_ACTIONS: ReadonlySet<ToolbarActionKey> = new Set([
 export interface ToolbarPlan {
   /** Groups of buttons of the bar, in order; never an empty group. */
   bar: ToolbarActionKey[][];
-  /** Groups of entries of the "more" menu; empty when there is no menu. */
+  /** Groups of entries of the "more" menu; the last one is about the app. */
   menu: ToolbarActionKey[][];
   /** Buttons of the page group, around the "page n of total" label. */
   pageNav: ToolbarActionKey[];
@@ -116,9 +124,15 @@ export function toolbarPlan(layout: EditorLayout): ToolbarPlan {
       [
         ...TOOLBAR_GROUPS.filter(group => group !== FILE_GROUP),
         FILE_GROUP,
-        PAGE_NAV_ACTIONS
+        PAGE_NAV_ACTIONS,
+        APP_GROUP
       ],
-      key => (PAGE_NAV_ACTIONS.includes(key) ? pageNavInMenu(key) : !inBar(key))
+      key => {
+        if (APP_GROUP.includes(key)) return true;
+        return PAGE_NAV_ACTIONS.includes(key)
+          ? pageNavInMenu(key)
+          : !inBar(key);
+      }
     ),
     pageNav: PAGE_NAV_ACTIONS.filter(key => !pageNavInMenu(key)),
     pageNavPlace: layout.pageNavInHeader ? "header" : "bottom"

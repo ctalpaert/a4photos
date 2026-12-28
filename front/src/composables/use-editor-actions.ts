@@ -281,7 +281,14 @@ export function useEditorActions(): ComputedRef<
           documentStore.goToPage(documentStore.currentPageIndex + 1)
         )
       ),
-      addPage: action("addPage", "note_add", t("editor.pages.add"), addPage)
+      addPage: action("addPage", "note_add", t("editor.pages.add"), addPage),
+      // Whatever the document is doing: nothing of it is touched.
+      about: action(
+        "about",
+        "info",
+        t("editor.toolbar.about"),
+        editorUi.openAboutDialog
+      )
     };
   });
 }

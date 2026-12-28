@@ -30,8 +30,10 @@ body {
 
 // The full-screen photo dialog leaves the status bar and the navigation bar
 // free: what shows behind them is the backdrop, and dimmed it would be a grey
-// strip under the dark icons of the status bar.
-.photo-dialog .q-dialog__backdrop {
+// strip under the dark icons of the status bar. The same for the About
+// dialog where it is full screen.
+.photo-dialog .q-dialog__backdrop,
+.about-dialog--maximized .q-dialog__backdrop {
   background: #fff;
 }
 

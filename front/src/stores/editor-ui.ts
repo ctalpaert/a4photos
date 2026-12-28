@@ -39,6 +39,9 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
   /** The photo panel is shown as a full-screen dialog; never while docked. */
   const photoDialogOpen = ref(false);
 
+  /** The About dialog is shown. */
+  const aboutDialogOpen = ref(false);
+
   const canvasBridge = shallowRef<CanvasBridge | null>(null);
 
   /**
@@ -97,6 +100,14 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
 
   function closePhotoDialog(): void {
     photoDialogOpen.value = false;
+  }
+
+  function openAboutDialog(): void {
+    aboutDialogOpen.value = true;
+  }
+
+  function closeAboutDialog(): void {
+    aboutDialogOpen.value = false;
   }
 
   /**
@@ -191,6 +202,9 @@ export const useEditorUiStore = defineStore("editor-ui", () => {
     setPhotoPanelDocked,
     openPhotoDialog,
     closePhotoDialog,
+    aboutDialogOpen,
+    openAboutDialog,
+    closeAboutDialog,
     unsavedPrompt,
     askUnsaved,
     answerUnsaved,

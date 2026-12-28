@@ -5,6 +5,35 @@ export default {
   common: {
     close: "Close"
   },
+  about: {
+    title: "About A4 Photos",
+    version: "Version {version}",
+    description:
+      "Lay out your photos on A4 pages, then print them or export a PDF.",
+    publisher:
+      "Published by Cédric Talpaert, a private individual in Switzerland.",
+    privacy:
+      "Your photos and documents stay on your device, unless you save, share or print them yourself. The app itself sends nothing about you to the developer.",
+    links: {
+      label: "Links",
+      privacyPolicy: "Privacy Policy",
+      website: "Website",
+      sourceCode: "Source code",
+      external: "{name} (opens outside the app)"
+    },
+    trademarks:
+      "Google Photos, Google Play, Android and Chromebook are trademarks of Google LLC. A4 Photos is not affiliated with or endorsed by Google.",
+    licences: {
+      title: "Open-source licenses",
+      intro:
+        "A4 Photos is built with the following software and fonts. Choose one to read its license.",
+      loading: "Loading the licenses…",
+      failed: "The licenses could not be loaded.",
+      retry: "Try again",
+      includes: "Includes",
+      embedded: "Open-source software inside"
+    }
+  },
   notFound: {
     title: "Page not found",
     home: "Back to the editor"
@@ -28,6 +57,7 @@ export default {
       grid: "Grid",
       landscape: "Switch to landscape",
       portrait: "Switch to portrait",
+      about: "About A4 Photos",
       more: "More actions"
     },
     pages: {

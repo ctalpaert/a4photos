@@ -364,9 +364,17 @@ function onKeyDown(event: KeyboardEvent): void {
   event.preventDefault();
   if (!shortcut.run) return;
   const { key } = shortcut;
-  // A key held down, a question waiting for its answer, or an open, a save,
-  // an export or a print on its way: nothing more to start.
-  if (event.repeat || editorUi.unsavedPrompt || project.busy) return;
+  // A key held down, a question waiting for its answer, the About dialog
+  // over the document, or an open, a save, an export or a print on its way:
+  // nothing more to start.
+  if (
+    event.repeat ||
+    editorUi.unsavedPrompt ||
+    editorUi.aboutDialogOpen ||
+    project.busy
+  ) {
+    return;
+  }
   // Called from the key press itself: see useProjectActions.
   if (key === "s") void actions.save();
   else if (key === "o") void actions.open();

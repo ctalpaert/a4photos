@@ -7,6 +7,34 @@ const messages: typeof enUS = {
   common: {
     close: "Fermer"
   },
+  about: {
+    title: "À propos d’A4 Photos",
+    version: "Version {version}",
+    description:
+      "Mettez vos photos en page sur des feuilles A4, puis imprimez-les ou exportez un PDF.",
+    publisher: "Éditeur\u00a0: Cédric Talpaert, particulier établi en Suisse.",
+    privacy:
+      "Vos photos et vos documents restent sur votre appareil, sauf quand vous les enregistrez, les partagez ou les imprimez vous-même. L’application elle-même n’envoie rien sur vous au développeur.",
+    links: {
+      label: "Liens",
+      privacyPolicy: "Politique de confidentialité",
+      website: "Site web",
+      sourceCode: "Code source",
+      external: "{name} (s’ouvre en dehors de l’application)"
+    },
+    trademarks:
+      "Google Photos, Google Play, Android et Chromebook sont des marques de Google LLC. A4 Photos n’est ni affilié à Google ni approuvé par Google.",
+    licences: {
+      title: "Licences open source",
+      intro:
+        "A4 Photos utilise les logiciels et les polices ci-dessous. Choisissez-en un pour lire sa licence.",
+      loading: "Chargement des licences…",
+      failed: "Les licences n’ont pas pu être chargées.",
+      retry: "Réessayer",
+      includes: "Comprend",
+      embedded: "Logiciels open source inclus"
+    }
+  },
   notFound: {
     title: "Page introuvable",
     home: "Retour à l’éditeur"
@@ -30,6 +58,7 @@ const messages: typeof enUS = {
       grid: "Grille",
       landscape: "Passer en paysage",
       portrait: "Passer en portrait",
+      about: "À propos d’A4 Photos",
       more: "Plus d’actions"
     },
     pages: {

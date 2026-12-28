@@ -32,9 +32,12 @@ const PAGE_ACTIONS: ToolbarActionKey[] = [
   "nextPage",
   "addPage"
 ];
+/** The last group of the "more" menu, at every width. */
+const APP_ACTIONS: ToolbarActionKey[] = ["about"];
 const ALL_ACTIONS: ToolbarActionKey[] = [
   ...TOOLBAR_GROUPS.flat(),
-  ...PAGE_ACTIONS
+  ...PAGE_ACTIONS,
+  ...APP_ACTIONS
 ];
 
 function planAt(width: number): ToolbarPlan {
@@ -131,7 +134,8 @@ describe("toolbarPlan", () => {
     expect(plan.menu).toEqual([
       ["bringToFront", "rotate", "crop"],
       ["grid", "orientation"],
-      FILE_ACTIONS
+      FILE_ACTIONS,
+      APP_ACTIONS
     ]);
     expect(plan.pageNav).toEqual(PAGE_ACTIONS);
     expect(plan.pageNavPlace).toBe("bottom");
@@ -146,7 +150,7 @@ describe("toolbarPlan", () => {
           ["addText", "bringToFront", "rotate", "crop", "delete"],
           ["grid", "orientation"]
         ],
-        menu: [FILE_ACTIONS],
+        menu: [FILE_ACTIONS, APP_ACTIONS],
         pageNav: PAGE_ACTIONS,
         pageNavPlace: "bottom"
       });
@@ -162,7 +166,7 @@ describe("toolbarPlan", () => {
           ["addText", "bringToFront", "rotate", "crop", "delete"],
           ["grid", "orientation"]
         ],
-        menu: [FILE_ACTIONS, ["deletePage"]],
+        menu: [FILE_ACTIONS, ["deletePage"], APP_ACTIONS],
         pageNav: ["previousPage", "nextPage", "addPage"],
         pageNavPlace: "header"
       });
@@ -178,7 +182,9 @@ describe("toolbarPlan", () => {
           ["addText", "bringToFront", "rotate", "crop", "delete"],
           ["grid", "orientation"]
         ],
-        menu: [],
+        // Nothing of the document is left for the menu: it is still there,
+        // for what is about the app.
+        menu: [APP_ACTIONS],
         pageNav: PAGE_ACTIONS,
         pageNavPlace: "header"
       });
@@ -203,6 +209,16 @@ describe("toolbarPlan", () => {
 
       expect(inMenu).toBe(width >= TABLET_PORTRAIT && width < WIDE);
       expect(plan.pageNav.includes("deletePage")).toBe(!inMenu);
+    }
+  });
+
+  it("ends the menu with About at every width, and never has it in the bar", () => {
+    for (let width = 280; width <= 2000; width++) {
+      const plan = planAt(width);
+
+      expect(plan.menu.at(-1)).toEqual(APP_ACTIONS);
+      expect(plan.bar.flat()).not.toContain("about");
+      expect(plan.pageNav).not.toContain("about");
     }
   });
 
@@ -263,8 +279,8 @@ describe("planWidth", () => {
     ).toBe(24);
   });
 
-  it("needs 863 px beside the docked panel, with the five file actions", () => {
-    expect(planWidth(planAt(WIDE))).toBe(24 + 18 * 42 + 3 * 9 + 56);
+  it("needs 905 px beside the docked panel, with the five file actions and the menu button", () => {
+    expect(planWidth(planAt(WIDE))).toBe(24 + 19 * 42 + 3 * 9 + 56);
   });
 
   // Fails when a later phase adds a button that no longer fits a layout.
@@ -337,6 +353,17 @@ describe("actionState", () => {
 
     for (const key of keys) {
       expect(actionState(key, context()).disable).toBe(false);
+    }
+  });
+
+  it("allows About whatever the document is doing", () => {
+    const busy = context({ projectBusy: true, canReplaceDocument: false });
+
+    for (const state of [context(), busy]) {
+      expect(actionState("about", state)).toEqual({
+        disable: false,
+        pressed: null
+      });
     }
   });
 

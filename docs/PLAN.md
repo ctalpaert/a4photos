@@ -588,6 +588,31 @@ Décisions du propriétaire (27 décembre 2026) :
   Chaîne essayée de bout en bout avec une clé jetable : AAB de 7,9 Mo. 2050 tests.
   Non fait : aucune version release n'a encore tourné sur un appareil. Relevé pour plus tard :
   90 langues déclarées, 72 polices `.woff` en double (1,6 Mo), R8 désactivé.
+- **Version release 1.0.0 (numéro d'envoi 1) fabriquée le 27 décembre 2026** depuis le commit `215b4f3`
+  avec la clé d'envoi du propriétaire (SHA-1 `36:31:7D:75:9D:0D:D1:50:A8:9C:EF:DE:4B:40:18:47:D9:BB:13:FE`),
+  et **validée sur le Pixel par le propriétaire** : première exécution d'une version release, tour
+  complet, Google Photos compris (client OAuth Android créé avec cette empreinte). Un document et son
+  PDF produits sur le Pixel ont été contrôlés : PDF de 2 pages A4 (portrait puis paysage), images à
+  300 dpi, `.a4p` intègre avec 7 photos (6 de Google Photos à 3 508 px, 1 de l'appareil).
+  Pas encore envoyée à Play ni étiquetée ; Chromebook à faire.
+- **Compte développeur Play contrôlé le 28 décembre 2026** (captures du propriétaire) : compte personnel,
+  identité vérifiée le 28 novembre 2026, e-mail et téléphone de contact vérifiés, e-mail de développeur
+  (public) vérifié, statut « Non-trader » déclaré. Rien ne bloque la création de l'app dans la console.
+- **App créée dans la Play Console et version 1 (1.0.0) publiée sur la piste de test interne le
+  28 décembre 2026** : gratuite, type App, langue par défaut `en-GB` (et non `en-US` : à trancher au
+  moment de la fiche). Le numéro d'envoi 1 est consommé : le prochain envoi portera le 2
+  (`yarn release:android --bump`). L'identifiant `io.github.ctalpaert.a4photos` est désormais définitif.
+  Seul avertissement de la console : pas de fichier de désobfuscation, attendu puisque R8 est désactivé.
+  À faire : étiquette git `v1.0.0-1`, client OAuth Android avec le SHA-1 de la clé de signature de
+  Google (App integrity), installation depuis Play sur le Pixel et le Chromebook.
+- **Dialogue « À propos » écrit le 28 décembre 2026 et validé sur le Pixel par le propriétaire** (liens,
+  bouton Retour, licences, paysage, langues ; Chromebook à faire) : dernière entrée du
+  menu « Plus d'actions » ; icône, version lue dans `package.json`, éditeur, liens (politique de
+  confidentialité, site, code source ; pages françaises quand l'interface est en français), phrases de
+  confidentialité, marques de Google, licences open source (liste générée par `yarn licences` et
+  `yarn licences:android`, contrôlée par les tests et à la fabrication). Pas d'adresse e-mail dans l'app.
+  2082 tests. Vu dans le navigateur en français à 375 px. Non vérifié sans appareil : ouverture des
+  liens dans le navigateur, bouton Retour, fluidité des longues licences. Partira dans l'envoi numéro 2.
 - **Le logo est conservé tel quel** (quatre couleurs), malgré la recommandation de changer la palette.
   Risque accepté : refus pour ressemblance avec Google côté Play ou côté vérification OAuth, qui
   imposerait alors un nouveau logo, de nouveaux visuels et un nouvel examen.

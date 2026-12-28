@@ -50,8 +50,9 @@
 
     <PageNavigator v-if="plan.pageNavPlace === 'header'" />
 
+    <!-- Always there: its last entry, About, is in no bar. -->
     <q-btn
-      v-if="menuGroups.length > 0"
+      ref="moreButton"
       flat
       round
       icon="more_vert"
@@ -74,10 +75,15 @@
       <!--
         no-refocus: see releasePointerFocus. The role is on the menu itself:
         the canvas leaves the keys typed in a menu to that menu.
+
+        Taller than Quasar's 65 % of the window: the eleven entries of a
+        phone held upright are all shown, Print and About included, without
+        scrolling the menu.
       -->
       <q-menu
         auto-close
         no-refocus
+        max-height="90vh"
         anchor="bottom right"
         self="top right"
         role="menu"
@@ -94,7 +100,7 @@
               :aria-checked="action.pressed ?? undefined"
               :disable="action.disable"
               :active="action.pressed === true"
-              @click="action.run"
+              @click="runFromMenu(action, $event)"
             >
               <q-item-section avatar>
                 <q-icon :name="action.icon" />
@@ -114,7 +120,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import type { QBtn } from "quasar";
+import { computed, nextTick, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import PageNavigator from "@/components/editor/PageNavigator.vue";
@@ -124,10 +131,12 @@ import { useEditorLayout } from "@/composables/use-editor-layout";
 import { releasePointerFocus } from "@/editor/focus";
 import { toolbarPlan } from "@/editor/toolbar";
 import type { ToolbarActionKey } from "@/editor/toolbar";
+import { useEditorUiStore } from "@/stores/editor-ui";
 
 const { t } = useI18n();
 const layout = useEditorLayout();
 const actions = useEditorActions();
+const editorUi = useEditorUiStore();
 
 const plan = computed(() => toolbarPlan(layout.value));
 
@@ -138,6 +147,43 @@ function resolve(groups: ToolbarActionKey[][]): ToolbarAction[][] {
 const barGroups = computed(() => resolve(plan.value.bar));
 const menuGroups = computed(() => resolve(plan.value.menu));
 
+const moreButton = useTemplateRef<QBtn>("moreButton");
+/** The About dialog was opened with the keyboard, from the menu. */
+let aboutFromKeyboard = false;
+
+function runFromMenu(action: ToolbarAction, event: Event): void {
+  if (action.key === "about") {
+    // A click made with the keyboard has no click count.
+    aboutFromKeyboard = event instanceof MouseEvent && event.detail === 0;
+  }
+  action.run();
+}
+
+// The entry that opened the About dialog is gone with the menu: once the
+// dialog is closed, the focus of a keyboard user goes back to the button of
+// the menu instead of the top of the window. After a pointer click the
+// focus is given up on purpose (see releasePointerFocus).
+watch(
+  () => editorUi.aboutDialogOpen,
+  async open => {
+    if (open || !aboutFromKeyboard) return;
+    aboutFromKeyboard = false;
+    await nextTick();
+    const button: unknown = moreButton.value?.$el;
+    const active = document.activeElement;
+    // The focus is still in the dialog, which is on its way out, or nowhere.
+    // A focus the user moved elsewhere meanwhile is left where it is.
+    if (
+      button instanceof HTMLElement &&
+      (active === null ||
+        active === document.body ||
+        active.closest(".about-dialog") !== null)
+    ) {
+      button.focus();
+    }
+  }
+);
+
 /** The label of an action, with what its dot stands for. */
 function described(action: ToolbarAction): string {
   return action.attention
@@ -145,8 +191,9 @@ function described(action: ToolbarAction): string {
     : action.label;
 }
 
-// The photos button is always in the bar: only the document actions of the
-// menu can be busy or have something waiting.
+// The photos button is always in the bar, and About does nothing that
+// lasts: only the document actions of the menu can be busy or have
+// something waiting.
 const menuBusy = computed(() =>
   menuGroups.value.flat().some(action => action.busy)
 );

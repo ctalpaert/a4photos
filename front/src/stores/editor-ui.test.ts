@@ -166,6 +166,25 @@ describe("crop and text editing together", () => {
   });
 });
 
+describe("about dialog", () => {
+  it("is closed by default, opens and closes", () => {
+    expect(ui.aboutDialogOpen).toBe(false);
+    ui.openAboutDialog();
+    expect(ui.aboutDialogOpen).toBe(true);
+    ui.closeAboutDialog();
+    expect(ui.aboutDialogOpen).toBe(false);
+  });
+
+  it("leaves the document and what is being edited as they are", () => {
+    ui.toggleGrid();
+    ui.openAboutDialog();
+    expect(ui.gridEnabled).toBe(true);
+    expect(ui.cropItemId).toBeNull();
+    expect(ui.editingTextId).toBeNull();
+    expect(ui.photoDialogOpen).toBe(false);
+  });
+});
+
 describe("photo panel", () => {
   it("is neither docked nor open as a dialog by default", () => {
     expect(ui.photoPanelDocked).toBe(false);

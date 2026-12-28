@@ -63,12 +63,14 @@
   </q-layout>
 
   <ProjectHost />
+  <AboutDialog />
 </template>
 
 <script setup lang="ts">
 import { computed, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 
+import AboutDialog from "@/components/about/AboutDialog.vue";
 import EditorToolbar from "@/components/editor/EditorToolbar.vue";
 import ProjectHost from "@/components/editor/ProjectHost.vue";
 import PhotoDialog from "@/components/photos/PhotoDialog.vue";
