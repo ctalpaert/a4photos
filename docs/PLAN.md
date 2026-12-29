@@ -613,6 +613,24 @@ Décisions du propriétaire (27 décembre 2026) :
   `yarn licences:android`, contrôlée par les tests et à la fabrication). Pas d'adresse e-mail dans l'app.
   2082 tests. Vu dans le navigateur en français à 375 px. Non vérifié sans appareil : ouverture des
   liens dans le navigateur, bouton Retour, fluidité des longues licences. Partira dans l'envoi numéro 2.
+- **Envoi numéro 2 (1.0.0, avec « À propos ») publié sur la piste interne et installé depuis Play sur le
+  Pixel le 28 décembre 2026.** Signature par Google constatée sur l'app installée (Android 17) : trois
+  certificats, tous de la clé de Google, liés par une lignée de signature. SHA-1 : classique
+  `2D:12:A3:89:05:09:FC:C0:91:44:02:77:50:FF:54:58:C2:94:7A:CF` (signataire v2/v3 de l'APK, celui de la
+  console) ; hybride classique `BB:37:E9:8B:8B:12:19:60:AD:8B:E7:D5:BD:9C:40:76:B5:1F:A3:DC` ; hybride
+  post-quantique `29:1D:CF:75:C8:92:F3:79:CC:6D:D5:2F:80:54:51:9F:69:89:02:BE` (signataire courant vu
+  par Android 17). Un client OAuth Android par empreinte tant qu'on ne sait pas laquelle Google
+  contrôle selon la version d'Android.
+- **Google Photos validé sur le Pixel dans la version installée depuis Play (28 décembre 2026)**, une
+  fois créés les trois clients OAuth Android des empreintes de Play (avec deux sur trois, Google
+  répondait `UNREGISTERED_ON_API_CONSOLE`). Les trois clients sont à conserver, en plus de ceux de la
+  clé de debug et de la clé d'envoi. Chromebook : installation depuis Play à faire.
+- **Configuration de l'app et fiche Play remplies par le propriétaire (29 décembre 2026)** : contenu de
+  l'application déclaré, fiche `en-GB` avec les textes et visuels du dossier `store/` (icône 512,
+  bandeau 1024 × 500, quatre captures téléphone faites avec des images dessinées). Prochaine étape :
+  test fermé (pays, liste de testeurs, version, envoi à l'examen), puis 12 testeurs inscrits pendant
+  14 jours. Chaque testeur doit aussi figurer dans « Test users » de Google Cloud tant que l'écran de
+  consentement est en mode « Testing » (constaté avec le premier testeur : erreur 403 sinon).
 - **Le logo est conservé tel quel** (quatre couleurs), malgré la recommandation de changer la palette.
   Risque accepté : refus pour ressemblance avec Google côté Play ou côté vérification OAuth, qui
   imposerait alors un nouveau logo, de nouveaux visuels et un nouvel examen.
