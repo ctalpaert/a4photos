@@ -634,7 +634,9 @@ Décisions du propriétaire (27 décembre 2026) :
 - **Test fermé envoyé à l'examen de Google le 29 décembre 2026** (14 changements) : piste « Closed
   testing – Alpha », version 2 (1.0.0), pays France et Suisse, testeurs gérés par un groupe Google,
   fiche `en-GB` seule (traduction française à ajouter), public cible 18 ans et plus, catégorie
-  Photography. En attente du résultat. À vérifier : accès du testeur de Nouvelle-Calédonie (pays du
+  Photography. **Accepté et publié le soir même** (envoi 1). Envoi 2 publié aussi : testeurs gérés
+  par listes d'e-mails à la place du groupe Google. Le test fermé est actif : reste à inscrire
+  12 testeurs, puis à tenir 14 jours. À vérifier : accès du testeur de Nouvelle-Calédonie (pays du
   compte Play), et inscription de chaque testeur dans « Test users » de Google Cloud.
 - **Le logo est conservé tel quel** (quatre couleurs), malgré la recommandation de changer la palette.
   Risque accepté : refus pour ressemblance avec Google côté Play ou côté vérification OAuth, qui
